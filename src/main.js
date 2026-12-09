@@ -813,7 +813,7 @@ async function boot() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
 
-  if (DEBUG) window.__game = { gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, startRound, toTitle, renderer, PRODUCTS, hud, skids };
+  if (DEBUG) window.__game = { audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, startRound, toTitle, renderer, PRODUCTS, hud, skids };
 }
 
 boot().catch((err) => {

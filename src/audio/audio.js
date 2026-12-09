@@ -1,5 +1,11 @@
 // Prozedurale Sounds + Synth-Musik über die Web Audio API, dazu der Soundtrack
-import TRACK_URL from '../assets/soundtrack.mp3?url'; // Vite hängt einen Hash an -> kein veralteter Cache
+// Soundtracks (Vite hängt einen Hash an -> kein veralteter Cache). Es läuft immer ein zufälliger
+// Song; ist er zu Ende, folgt ein anderer zufälliger (nie zweimal derselbe hintereinander).
+import TRACK_1 from '../assets/soundtrack.mp3?url';
+import TRACK_2 from '../assets/soundtrack-2.mp3?url';
+import TRACK_3 from '../assets/soundtrack-3.mp3?url';
+import TRACK_XMAS from '../assets/soundtrack-xmas.mp3?url';
+const TRACKS = [TRACK_1, TRACK_2, TRACK_3, TRACK_XMAS];
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
 const CHORDS = [
@@ -33,13 +39,32 @@ export class GameAudio {
     // spart ~70 MB Arbeitsspeicher (3 Minuten Stereo als Float32) und die Dekodierzeit beim Start
     this.trackEl = new Audio();
     this.trackEl.preload = 'auto';
-    this.trackEl.loop = true;
-    this.trackEl.src = TRACK_URL;
+    this.trackEl.loop = false;
+    this.trackIdx = -1;
+    this.failedTracks = new Set();
     this.trackFailed = false;
-    this.trackEl.addEventListener('error', () => { this.trackFailed = true; this.track = null; });
+    this.nextSong();
+    // Song zu Ende -> nächster zufälliger Song
+    this.trackEl.addEventListener('ended', () => { this.nextSong(); this.trackEl.play().catch(() => {}); });
+    // Song lädt nicht -> anderen versuchen; erst wenn keiner geht, Synth-Ersatzmusik
+    this.trackEl.addEventListener('error', () => {
+      this.failedTracks.add(this.trackIdx);
+      if (this.failedTracks.size >= TRACKS.length) { this.trackFailed = true; this.track = null; return; }
+      const wasPlaying = !!this.trackSrc;
+      this.nextSong();
+      if (wasPlaying) this.trackEl.play().catch(() => {});
+    });
     this.trackEl.addEventListener('playing', () => { this.track = this.trackEl; });
     this.track = null;      // gesetzt, sobald der Soundtrack läuft (sonst Synth-Ersatzmusik)
     this.trackSrc = null;
+  }
+
+  // zufälligen Song wählen (nicht denselben wie gerade, keine defekten)
+  nextSong() {
+    const opts = TRACKS.map((_, i) => i).filter((i) => i !== this.trackIdx && !this.failedTracks.has(i));
+    if (!opts.length) return;
+    this.trackIdx = opts[Math.floor(Math.random() * opts.length)];
+    this.trackEl.src = TRACKS[this.trackIdx];
   }
 
   saveSettings() {
