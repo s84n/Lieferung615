@@ -62,8 +62,9 @@
       <div class="press">ENTER drücken zum Starten</div>
       <div id="tour-id" class="tour-id"></div>
     </div>
-    <div class="title-right panel board">
-      <h2>🏆 Bestenliste</h2>
+    <div class="title-right panel board big">
+      <h2>🏆 Bestenliste <small>Top 10</small></h2>
+      <div class="board-head"><span>#</span><span>Nickname</span><span>Handwerksbetrieb</span><span>Punkte</span></div>
       <ol id="title-board" class="board-list"></ol>
     </div>
     <div class="footer-hint">O = Einstellungen · M = Ton an/aus · F = Vollbild</div>
@@ -134,11 +135,20 @@
         <div><b id="res-rank">–</b><span>Platz</span></div>
       </div>
       <div id="name-entry" class="name-entry">
-        <label for="name-input">Dein Name für die Bestenliste:</label>
-        <input id="name-input" maxlength="12" autocomplete="off" spellcheck="false" placeholder="NAME" />
-        <div class="hint">ENTER = Speichern</div>
+        <div class="entry-grid">
+          <label class="entry-field">
+            <span>Nickname</span>
+            <input id="name-input" maxlength="14" autocomplete="off" spellcheck="false" placeholder="NICKNAME" />
+          </label>
+          <label class="entry-field">
+            <span>Handwerksbetrieb</span>
+            <input id="company-input" maxlength="26" autocomplete="off" spellcheck="false" placeholder="FIRMA" />
+          </label>
+        </div>
+        <div id="entry-hint" class="hint">ENTER = weiter · beide Felder ausfüllen</div>
       </div>
       <div id="res-board-wrap" class="hidden">
+        <div class="board-head"><span>#</span><span>Nickname</span><span>Handwerksbetrieb</span><span>Punkte</span></div>
         <ol id="res-board" class="board-list"></ol>
         <div class="press">ENTER = Zurück zum Start</div>
       </div>

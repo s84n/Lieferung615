@@ -132,7 +132,13 @@ export class Hazards {
 
   // seed: gleiche Sperren-/Power-Up-Folge für alle Spieler
   reset(truck, seed = 615) {
+    // Zufall je Ereignis (n-te Sperre, n-tes Power-up) statt einer gemeinsamen Folge: Ob ein Versuch
+    // wegen LKW-Nähe oder Verkehr verworfen wurde, verschiebt so nicht alle späteren Sperren/Power-ups.
+    this.seed = seed;
     this.rng = mulberry32(seed ^ 0x5f3759df);
+    this.timerRng = mulberry32(seed ^ 0x3c6ef372);
+    this.nBarrier = 0;
+    this.nPowerup = 0;
     for (const b of this.barriers) this.group.remove(b.mesh);
     for (const c of this.cones) this.group.remove(c.mesh);
     for (const p of this.powerups) this.group.remove(p.mesh);
@@ -148,7 +154,10 @@ export class Hazards {
   }
 
   // --- Sperren ---
+  eventRng(kind, n) { return mulberry32((this.seed ^ kind) + n * 0x9e3779b1); }
+
   addBarrier(truck) {
+    this.rng = this.eventRng(0x0ba221e2, this.nBarrier++);
     const occupied = this.traffic.occupiedEdges();
     for (let tries = 0; tries < 60; tries++) {
       const i = Math.floor(this.rng() * NODES), j = Math.floor(this.rng() * NODES);
@@ -222,6 +231,7 @@ export class Hazards {
 
   // --- Power-Ups ---
   spawnPowerup(truck) {
+    this.rng = this.eventRng(0x0c0ffee, this.nPowerup++);
     for (let tries = 0; tries < 50; tries++) {
       const tx = Math.floor(this.rng() * N), tz = Math.floor(this.rng() * N);
       if (this.map.get(tx, tz) !== T.ROAD || this.map.isSolid(tx, tz)) continue;
@@ -250,7 +260,7 @@ export class Hazards {
     if (playing) {
       this.barrierTimer -= dt;
       if (this.barrierTimer <= 0) {
-        this.barrierTimer = 30 + this.rng() * 15;
+        this.barrierTimer = 30 + this.timerRng() * 15;
         const old = this.barriers.find((b) => !b.removing);
         if (old) this.removeBarrier(old);
         this.addBarrier(truck);
@@ -258,8 +268,9 @@ export class Hazards {
       }
       this.puTimer -= dt;
       if (this.puTimer <= 0) {
-        this.puTimer = 9 + this.rng() * 5;
+        this.puTimer = 9 + this.timerRng() * 5;
         if (this.powerups.length < 4) this.spawnPowerup(truck);
+        else this.nPowerup++; // Platz für dieses Power-up verfällt, die Folge bleibt gleich
       }
     }
     for (const b of [...this.barriers]) {

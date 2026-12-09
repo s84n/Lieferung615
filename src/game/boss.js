@@ -1,4 +1,4 @@
-// Chef-Anruf: Dieter ruft (mindestens einmal pro Runde) an. Es klingelt kurz, man geht automatisch
+// Chef-Anruf: Dieter ruft in jeder Runde genau einmal an, immer zur selben Rundenzeit (Fairness). Es klingelt kurz, man geht automatisch
 // ran, ein Smartphone wird eingeblendet, und nach dem Gespräch fährt der LKW 20 % schneller.
 // Die Anrufzeiten hängen am Tages-Seed: alle Spieler bekommen die Anrufe zur selben Zeit.
 import { mulberry32, pick } from '../util.js';
@@ -6,6 +6,7 @@ import { DIETER_URL, dieterImage } from '../ui/dieter.js';
 
 export const CHEF_BOOST = 20;   // Sekunden mit +20 % Tempo
 export const CHEF_FACTOR = 1.2;
+export const CALL_AT = 45;      // Rundensekunde des Anrufs (für alle Spieler gleich)
 const RING = 1.9;               // Klingeln bis zum automatischen Abheben
 const LINE = 2.5;               // Sekunden je Gesprächszeile
 const END = 1.1;                // "Anruf beendet" bis zum Ausblenden
@@ -69,11 +70,9 @@ export class BossCall {
 
   reset(seed = 615) {
     const rng = mulberry32(seed ^ 0x0d1e7e5);
-    // erster Anruf garantiert, zweiter mit 60 % Wahrscheinlichkeit
-    this.times = [25 + rng() * 45];
-    if (rng() < 0.6) this.times.push(100 + rng() * 40);
+    // genau ein Anruf pro Runde, für alle zur selben Zeit (nur der Text variiert mit dem Seed)
+    this.times = [CALL_AT];
     this.lines = [pick(GREET, rng), pick(MSG, rng), pick(BYE, rng)];
-    this.lines2 = [pick(GREET, rng), pick(MSG, rng), pick(BYE, rng)];
     this.state = 'idle';
     this.calls = 0;
     this.t = 0;
@@ -123,7 +122,7 @@ export class BossCall {
     this.state = 'ring';
     this.t = 0;
     this.rang2 = false;
-    this.script = this.calls === 0 ? this.lines : this.lines2;
+    this.script = this.lines;
     this.calls++;
     this.lineIdx = -1;
     this.textEl.textContent = '';

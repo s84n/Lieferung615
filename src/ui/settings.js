@@ -35,13 +35,15 @@ export class Settings {
         on: 'An', off: 'Aus',
       },
       {
-        label: 'Grafik', kind: 'toggle', get: () => QUALITY === 'high',
+        // Auto -> Hoch -> Schnell (lädt die Seite neu)
+        label: 'Grafik', kind: 'toggle', get: () => QUALITY !== 'low',
         change: () => {
           const u = new URL(location.href);
-          if (QUALITY === 'high') u.searchParams.set('q', 'low'); else u.searchParams.delete('q');
+          const next = { auto: 'high', high: 'low', low: null }[QUALITY];
+          if (next) u.searchParams.set('q', next); else u.searchParams.delete('q');
           location.href = u.toString();
         },
-        on: 'Hoch', off: 'Schnell',
+        on: QUALITY === 'auto' ? 'Auto' : 'Hoch', off: 'Schnell',
       },
     ];
 

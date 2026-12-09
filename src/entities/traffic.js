@@ -3,13 +3,15 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TILE, ROAD_W } from '../config.js';
 import { NODES, DIRS } from '../world/map.js';
-import { pick } from '../util.js';
+import { pick, mulberry32 } from '../util.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { blobTexture } from '../world/textures.js';
 
 const CAR_COLORS = ['#3d7dd8', '#f2f2f2', '#2b2f36', '#e8b931', '#57a65b', '#9b59b6', '#e2682b', '#7fb8d6', '#c0c6cc'];
 const LANE = ROAD_W * 0.25;
 const HALF = ROAD_W / 2;
+const PUSH_MAX = 2.3;     // so weit lässt sich ein Auto vom LKW aus seiner Spur drängen
+const PUSH_RETURN = 0.9;  // Rückkehr in die Spur (1/s), wenn nicht mehr gedrängt wird
 
 // Autos werden per InstancedMesh gezeichnet: wenige Draw-Calls für den ganzen Verkehr
 // (vorher ~13 Meshes je Auto, dazu der Schattendurchgang).
@@ -165,7 +167,11 @@ export class Traffic {
   makeCar() {
     const type = this.rng() < 0.2 ? 'van' : 'car';
     const color = new THREE.Color(pick(CAR_COLORS, this.rng));
-    return { type, color, pos: { x: 0, z: 0 }, dir: { x: 0, z: 1 }, speed: 0, maxSpeed: 5.5 + this.rng() * 2, wait: 0, ghost: 0, blocker: null, truckBlock: false, id: this.nextId = (this.nextId || 0) + 1, hop: 0, hopV: 0, stunned: 0 };
+    const id = this.nextId = (this.nextId || 0) + 1;
+    // eigener Zufall je Auto: Abbiege-Entscheidungen hängen nicht davon ab, wie andere Autos
+    // (vom Spieler beeinflusst) gerade fahren -> der Verkehr bleibt für alle Spieler ähnlicher
+    const rng = mulberry32(Math.floor(this.rng() * 0x7fffffff) ^ id);
+    return { type, color, rng, pos: { x: 0, z: 0 }, base: { x: 0, z: 0 }, off: { x: 0, z: 0 }, pushed: 0, dir: { x: 0, z: 1 }, speed: 0, maxSpeed: 5.5 + this.rng() * 2, wait: 0, ghost: 0, blocker: null, truckBlock: false, id, hop: 0, hopV: 0, stunned: 0 };
   }
 
   edgeOpen(i, j, i2, j2) {
@@ -193,7 +199,8 @@ export class Traffic {
     if (!opts.length) opts = [back];
     // geradeaus bevorzugen
     const straight = opts.find((d) => d.x === car.dir.x && d.z === car.dir.z);
-    const d2 = straight && this.rng() < 0.45 ? straight : pick(opts, this.rng);
+    const rng = car.rng || this.rng;
+    const d2 = straight && rng() < 0.45 ? straight : pick(opts, rng);
     const n = this.map.nodePos(i, j);
     const r2 = { x: -d2.z, z: d2.x };
     const start = car.p2;
@@ -212,19 +219,46 @@ export class Traffic {
     car.t = 0;
   }
 
+  // Position auf der Fahrspur (base) + Versatz durchs Wegdrängen (off)
   place(car) {
-    const p = car.pos;
+    const p = car.base;
     if (car.phase === 'seg') {
       p.x = car.p0.x + (car.p2.x - car.p0.x) * car.t;
       p.z = car.p0.z + (car.p2.z - car.p0.z) * car.t;
       car.heading = Math.atan2(car.dir.x, car.dir.z);
     } else {
       const tt = car.turn;
-      const prev = { x: p.x, z: p.z };
+      const px = p.x, pz = p.z;
       bezier(tt.p0, tt.p1, tt.p2, car.t, p);
-      const dx = p.x - prev.x, dz = p.z - prev.z;
+      const dx = p.x - px, dz = p.z - pz;
       if (dx * dx + dz * dz > 1e-6) car.heading = Math.atan2(dx, dz);
     }
+    car.pos.x = p.x + car.off.x;
+    car.pos.z = p.z + car.off.z;
+  }
+
+  // Der LKW drängt ein Auto weg. Liefert den Teil der Überlappung zurück, den das Auto nicht
+  // mehr aufnehmen kann (dann muss der LKW nachgeben).
+  shove(car, nx, nz, amount) {
+    // Schub nach vorne (LKW drängelt von hinten): das Auto rückt auf seiner Spur vor
+    const fx = Math.sin(car.heading ?? 0), fz = Math.cos(car.heading ?? 0);
+    const along = (nx * fx + nz * fz) * amount;
+    if (along > 0 && car.t < 0.98) {
+      car.t = Math.min(0.98, car.t + along / Math.max(car.len, 0.1));
+      nx -= fx * along / amount; nz -= fz * along / amount;
+      this.place(car);
+    }
+    const o = car.off;
+    o.x += nx * amount; o.z += nz * amount;
+    const len = Math.hypot(o.x, o.z);
+    let rest = 0;
+    if (len > PUSH_MAX) {
+      rest = len - PUSH_MAX;
+      o.x *= PUSH_MAX / len; o.z *= PUSH_MAX / len;
+    }
+    car.pushed = 0.6;
+    car.pos.x = car.base.x + o.x; car.pos.z = car.base.z + o.z;
+    return rest;
   }
 
   // Segment, auf dem ein Auto gerade ist bzw. als nächstes sein wird
@@ -273,7 +307,8 @@ export class Traffic {
       // durch sie hindurch (löst auch Kreis-Blockaden aus 3+ Autos auf)
       // Gilt auch für den LKW: steht er im Weg, wird das Auto durchlässig statt die Straße zu verstopfen.
       car.wait = car.blocker || car.truckBlock ? car.wait + dt : 0;
-      if (car.wait > (car.truckBlock ? 3 : 2.5)) {
+      // steht der LKW im Weg, wird das Auto schon nach 1,4 s durchlässig (vorher 3 s)
+      if (car.wait > (car.truckBlock ? 1.4 : 2.5)) {
         car.ghost = 3; car.wait = 0; car.blocker = null; car.truckBlock = false;
       }
       if (car.ghost > 0) {
@@ -285,6 +320,13 @@ export class Traffic {
       const target = stop || car.stunned > 0 ? 0 : car.maxSpeed * (car.phase === 'turn' ? 0.6 : 1);
       car.speed += Math.sign(target - car.speed) * Math.min(Math.abs(target - car.speed), (stop ? 25 : 6) * dt);
       car.stunned = Math.max(0, car.stunned - dt);
+      // nach dem Wegdrängen langsam in die eigene Spur zurück
+      car.pushed = Math.max(0, car.pushed - dt);
+      if (car.pushed <= 0 && (car.off.x || car.off.z)) {
+        const k = Math.exp(-PUSH_RETURN * dt);
+        car.off.x *= k; car.off.z *= k;
+        if (Math.abs(car.off.x) + Math.abs(car.off.z) < 0.01) car.off.x = car.off.z = 0;
+      }
       car.t += (car.speed * dt) / Math.max(car.len, 0.1);
       if (car.t >= 1) {
         if (car.phase === 'seg') this.startTurn(car);

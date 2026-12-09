@@ -1,5 +1,5 @@
 // Zentrale Spielkonstanten
-export const VERSION = 'v1.14';   // bei jedem Release erhöhen (steht im Titelbild)
+export const VERSION = 'v1.15';   // bei jedem Release erhöhen (steht im Titelbild)
 export const TILE = 4;            // Weltgröße eines Block-Tiles
 export const ROAD_W = 7;          // Breite einer Straßenachse (breiter als Block-Tiles)
 export const N = 25;              // Tiles pro Kante
@@ -17,7 +17,8 @@ export const COLORS = {
 };
 
 const params = new URLSearchParams(location.search);
-export const QUALITY = params.get('q') === 'low' ? 'low' : 'high';
+// Grafik: 'auto' (Standard, stuft bei zu wenig fps selbst herunter), 'high' (fest) oder 'low' (?q=low)
+export const QUALITY = ['low', 'high'].includes(params.get('q')) ? params.get('q') : 'auto';
 export const DEBUG = params.has('debug');
 // Bildraten-Grenze (?fps=0 = unbegrenzt, z. B. zum Messen)
 export const FPS_CAP = params.has('fps') ? Number(params.get('fps')) || 0 : 60;

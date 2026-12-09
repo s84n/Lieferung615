@@ -6,7 +6,7 @@ Du fährst einen Lieferwagen durch eine Miniaturstadt, holst Ware im Lager ab un
 
 ## Features
 
-- Prozedurale Miniaturstadt im Tilt-Shift-Look mit Schatten, Ambient Occlusion und dezentem Bloom
+- Prozedurale Miniaturstadt mit Schatten, Ambient Occlusion und dezentem Bloom
 - Tageslauf von Sonnenaufgang bis Sonnenuntergang während einer Runde
 - Arcade-Fahrphysik mit 5-Gang-Getriebe, Drift und synthetisiertem Motorsound
 - Aufträge mit Notfällen, zerbrechlicher und sperriger Ware sowie Bonus für sauberes Andocken
@@ -40,7 +40,8 @@ npm run preview  # Build lokal ansehen
 
 URL-Parameter:
 
-- `?q=low` – schnellere Grafikstufe für schwächere Geräte
+- Grafik passt sich automatisch an (Hoch → Mittel → Schnell, je nach Bildrate)
+- `?q=low` – feste schnelle Grafikstufe, `?q=high` – feste hohe Stufe ohne Automatik
 - `?seed=1234` – feste Tour statt der Tages-Tour
 - `?debug` – FPS-Anzeige
 

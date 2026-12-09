@@ -14,13 +14,27 @@ export function saveScore(entry) {
   entry.id = Date.now() + Math.random();
   list.push(entry);
   list.sort((a, b) => b.score - a.score);
-  const trimmed = list.slice(0, 100);
+  const trimmed = list.slice(0, 300);
   try { localStorage.setItem(KEY, JSON.stringify(trimmed)); } catch { /* ignorieren */ }
-  return { list: trimmed, rank: trimmed.findIndex((e) => e.id === entry.id) + 1, id: entry.id };
+  return { list: trimmed, id: entry.id };
+}
+
+// Spieler = Nickname + Handwerksbetrieb (ohne Groß-/Kleinschreibung)
+export const playerKey = (e) => `${String(e.name || '').trim().toUpperCase()}|${String(e.company || '').trim().toUpperCase()}`;
+
+// Bestenliste mit nur dem besten Ergebnis je Spieler: Wer oft spielt, belegt nicht mehrere Plätze
+export function bestPerPlayer(list) {
+  const seen = new Set();
+  return list.filter((e) => {
+    const k = playerKey(e);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 export function rankFor(score) {
-  return loadScores().filter((e) => e.score > score).length + 1;
+  return bestPerPlayer(loadScores()).filter((e) => e.score > score).length + 1;
 }
 
 export function bestScore() {

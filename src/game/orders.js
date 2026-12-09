@@ -70,7 +70,13 @@ export class Orders {
 
   // seed: gleiche Auftragsfolge für alle Spieler (faire Bestenliste)
   reset(seed = 615) {
+    // Getrennte Zufallsfolgen: normale Aufträge, Notfälle und Notfall-Takt. Vorher hing alles an einer
+    // Folge, sodass schon ein anderes Liefertempo die komplette weitere Auftragsfolge verändert hat.
     this.rng = mulberry32(seed);
+    this.urgentRng = mulberry32(seed ^ 0x51ed27);
+    this.timerRng = mulberry32(seed ^ 0x7a11c3);
+    this.queue = [];
+    this.urgentQueue = [];
     this.now = 0;
     this.active = [];
     this.cargo = [];
@@ -87,14 +93,30 @@ export class Orders {
     const usedCustomers = new Set(this.active.map((o) => o.customer.id));
     const free = this.map.customers.filter((c) => !usedCustomers.has(c.id));
     if (!free.length) return null;
-    const customer = pick(free, this.rng);
-    const warehouse = pick(this.map.warehouses, this.rng);
-    const product = pick(PRODUCTS, this.rng);
+    const e = this.take(urgent ? this.urgentQueue : this.queue, urgent ? this.urgentRng : this.rng, usedCustomers);
+    if (!e) return null;
+    const { customer, warehouse, product } = e;
     const dist = Math.abs(warehouse.x - customer.x) + Math.abs(warehouse.z - customer.z);
     const o = { id: this.nextId++, product, warehouse, customer, state: 'waiting', loadedAt: 0, dist, isNew: true, born: performance.now(), condition: 1, urgent };
     if (urgent) o.deadline = this.now + URGENT_TIME;
     this.active.push(o);
     return o;
+  }
+
+  // Nächsten Auftrag aus der festen Vorschau-Liste nehmen. Ist dessen Kunde gerade belegt, wird der
+  // nächste passende vorgezogen; die übrigen bleiben in derselben Reihenfolge (für alle Spieler gleich).
+  take(queue, rng, used) {
+    for (let k = 0; k < 400; k++) {
+      while (queue.length <= k) {
+        queue.push({
+          customer: pick(this.map.customers, rng),
+          warehouse: pick(this.map.warehouses, rng),
+          product: pick(PRODUCTS, rng),
+        });
+      }
+      if (!used.has(queue[k].customer.id)) return queue.splice(k, 1)[0];
+    }
+    return null;
   }
 
   slotsUsed() { return this.cargo.reduce((n, o) => n + o.product.size, 0); }
@@ -202,7 +224,7 @@ export class Orders {
   updateUrgent(dt, time) {
     this.urgentTimer -= dt;
     if (this.urgentTimer <= 0 && !this.active.some((o) => o.urgent)) {
-      this.urgentTimer = 38 + this.rng() * 18;
+      this.urgentTimer = 38 + this.timerRng() * 18;
       const o = this.spawn(true);
       if (o) { this.refreshZones(); this.hooks.onUrgent?.(o); }
     }

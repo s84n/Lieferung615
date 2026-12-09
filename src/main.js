@@ -30,20 +30,18 @@ import { loadScores, saveScore, rankFor } from './game/score.js';
 import { Input } from './input.js';
 import { GameAudio } from './audio/audio.js';
 import { HUD } from './ui/hud.js';
-import { showScreen, renderBoard, showResults, showResultBoard, getName } from './ui/screens.js';
+import { showScreen, renderBoard, showResults, showResultBoard, submitEntry } from './ui/screens.js';
 import { Settings } from './ui/settings.js';
 
 const MULTS = [1, 1.2, 1.5, 2, 2.5, 3];
 const COMBO_WINDOW = 15;
 const TIME_SCALE = DEBUG ? Number(new URLSearchParams(location.search).get('ts') || 1) : 1;
 const DOCK_BONUS = 40;
-// Tages-Tour: alle Spieler eines Tages fahren dieselbe Auftrags- und Sperrenfolge (per ?seed= überschreibbar)
-const SEED = (() => {
-  const q = Number(new URLSearchParams(location.search).get('seed'));
-  if (q) return q;
-  const d = new Date();
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-})();
+// Event-Tour: alle Spieler fahren dieselbe Auftrags-, Sperren- und Power-up-Folge. Fester Wert statt
+// Datum, damit es auch nach Mitternacht und auf Laptops mit falsch gestellter Uhr dieselbe Tour bleibt
+// (per ?seed= überschreibbar, z. B. für ein anderes Event).
+const EVENT_SEED = 20261;
+const SEED = Number(new URLSearchParams(location.search).get('seed')) || EVENT_SEED;
 // Ränge nach Punkten
 const RANKS = [
   [0, 'Praktikant', '🧹'], [400, 'Azubi', '🔧'], [1200, 'Geselle', '🛠️'],
@@ -127,7 +125,7 @@ async function boot() {
     state: 'title', time: 0, timeLeft: ROUND_TIME, score: 0, combo: 0, lastDeliver: -99,
     maxMult: 1, deliveries: 0, crashes: 0, navi: 0, boostTotal: 8, naviTotal: 12,
     countdown: 0, endTimer: 0, idle: 0, lastTick: 99, crashCd: 0, fullCd: 0,
-    navTarget: null, navPath: null, navTimer: 0, savedId: null,
+    navTarget: null, navPath: null, navTimer: 0, savedId: null, bumpCd: 0,
     urgentDone: 0, docks: 0, damaged: 0,
   };
 
@@ -282,7 +280,7 @@ async function boot() {
     hud.clearFloats();
     hud.clearMarkers();
     renderBoard(document.getElementById('title-board'), loadScores());
-    document.getElementById('tour-id').textContent = `Tages-Tour #${String(SEED).slice(-4)} – alle fahren heute dieselbe Tour`;
+    document.getElementById('tour-id').textContent = `Event-Tour #${SEED} – alle fahren dieselbe Tour`;
     showScreen('title');
     audio.setMusic('title');
     audio.fast = false;
@@ -375,7 +373,9 @@ async function boot() {
   }
 
   function saveResult() {
-    const { list, id } = saveScore({ name: getName(), score: G.score, deliveries: G.deliveries, title: rankTitle(G.score)[1], seed: SEED, date: new Date().toISOString() });
+    const entry = submitEntry();
+    if (!entry) { audio.key(); return; }
+    const { list, id } = saveScore({ name: entry.name, company: entry.company, score: G.score, deliveries: G.deliveries, title: rankTitle(G.score)[1], seed: SEED, date: new Date().toISOString() });
     G.savedId = id;
     G.resultIdle = 0;
     showResultBoard(list, id);
@@ -468,8 +468,12 @@ async function boot() {
     refreshHUD();
   }
 
-  function carCollisions() {
+  // LKW gegen Autos: Der LKW ist schwerer und drängt Autos weich aus der Spur (bzw. schiebt sie
+  // auf ihrer Spur vor). Nur echtes Rammen (hohe Annäherungsgeschwindigkeit) kostet Punkte.
+  const CRASH_IMPACT = 6;   // Annäherungstempo, ab dem ein Kontakt als Rempler zählt (vorher ~3,5 inkl. Tempo-Anteil)
+  function carCollisions(dt) {
     const circles = truck.circles();
+    const f = truck.forward;
     for (const car of traffic.cars) {
       if (car.ghost > 0) continue; // Geist-Autos (Stau-Auflösung) sind durchfahrbar
       for (const c of circles) {
@@ -477,25 +481,44 @@ async function boot() {
         const d = Math.hypot(dx, dz);
         const R = c.r + 0.95;
         if (d < R && d > 1e-4) {
-          const nx = dx / d, nz = dz / d;
-          const push = R - d;
-          truck.pos.x += nx * push; truck.pos.y += nz * push;
-          const vn = truck.vel.x * nx + truck.vel.y * nz;
-          if (vn < 0) { truck.vel.x -= vn * 1.4 * nx; truck.vel.y -= vn * 1.4 * nz; }
-          const impact = Math.abs(vn) + Math.abs(truck.speed) * 0.3;
-          if (impact > 3.5 && G.crashCd <= 0 && G.state === 'play') {
+          const nx = dx / d, nz = dz / d; // vom Auto zum LKW
+          const overlap = R - d;
+          const vn = truck.vel.x * nx + truck.vel.y * nz; // < 0: LKW fährt auf das Auto zu
+          // Rempler nach Relativtempo: Auffahren auf ein fahrendes Auto ist harmloser als frontal
+          const ch = car.heading ?? 0;
+          const cvn = (Math.sin(ch) * nx + Math.cos(ch) * nz) * car.speed;
+          const impact = Math.max(0, cvn - vn);
+          // 85 % der Überlappung nimmt das Auto auf; was es nicht mehr kann (Anschlag), der LKW
+          const rest = traffic.shove(car, -nx, -nz, overlap * 0.85);
+          const back = overlap * 0.15 + rest;
+          truck.pos.x += nx * back; truck.pos.y += nz * back;
+          const facing = Math.abs(f.x * nx + f.y * nz);
+          if (vn < 0) {
+            // kein Zurückprallen mehr: nur die Annäherung wird gedämpft
+            const k = rest > 0.02 ? 1 : 0.3;
+            truck.vel.x -= vn * k * nx; truck.vel.y -= vn * k * nz;
+          }
+          // Schieben kostet etwas Tempo, ein Auto am Anschlag bremst deutlich
+          truck.speed *= rest > 0.02 ? 1 - facing * 0.35 : 1 - facing * 1.2 * dt;
+          if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') {
             G.crashCd = 1.2;
             G.crashes++;
             G.score = Math.max(0, G.score - 25);
             G.combo = 0;
-            truck.speed *= 0.3;
-            truck.stun = 0.5;
+            truck.speed *= 0.5;
+            truck.stun = 0.35;
             car.hopV = 6; car.stunned = 1.5;
             iso.shake = 1;
             audio.crash();
             cargoDamage(impact + 2);
             post.grade.uniforms.flash.value = 0.35;
             hud.float(new THREE.Vector3(car.pos.x, 2.5, car.pos.z), '−25 Rempler!', 'minus');
+          } else if (impact > 2.5 && G.bumpCd <= 0) {
+            // leichter Kontakt: nur ein dumpfer Stoß, keine Strafe
+            G.bumpCd = 0.5;
+            audio.bump(impact);
+            iso.shake = Math.max(iso.shake, 0.25);
+            car.stunned = Math.max(car.stunned, 0.6);
           }
           break;
         }
@@ -511,9 +534,31 @@ async function boot() {
 
   // Dynamische Auflösung: fällt die Bildrate, wird intern etwas kleiner gerendert (der Tilt-Shift
   // kaschiert das). Hilft eine Absenkung nicht (z. B. CPU-Limit, 50-Hz-Monitor), wird sie zurückgenommen.
-  const MAX_PR = Math.min(window.devicePixelRatio || 1, QUALITY === 'low' ? 1 : 1.5);
-  const MIN_PR = Math.max(0.5, MAX_PR * 0.55);
-  const dyn = { pr: MAX_PR, acc: 0, n: 0, fast: 0, pending: null, block: 0, ceil: MAX_PR, ceilT: 0 };
+  let MAX_PR = Math.min(window.devicePixelRatio || 1, QUALITY === 'low' ? 1 : 1.5);
+  let MIN_PR = Math.max(0.5, MAX_PR * 0.55);
+  const dyn = { pr: MAX_PR, acc: 0, n: 0, fast: 0, pending: null, block: 0, ceil: MAX_PR, ceilT: 0, warm: 3 };
+
+  // Automatische Qualitätsstufe (nur bei QUALITY 'auto'): Reicht die Bildrate nicht, wird zuerst die
+  // Optik reduziert, bevor die Auflösung sinkt. Stufe 0 = alles, 1 = ohne Bloom und mit höchstens 2× MSAA,
+  // 2 = ohne Bloom, ohne MSAA, Schattenkarte 1024², Pixeldichte max. 1. Rein optisch, ändert nichts am Spiel.
+  const TIER_NAMES = ['Hoch', 'Mittel', 'Schnell'];
+  const gfx = { tier: QUALITY === 'low' ? 2 : 0, locked: QUALITY !== 'auto', cooldown: 0 };
+  function applyTier(tier) {
+    gfx.tier = tier;
+    post.setQuality({ bloom: tier === 0, msaa: tier === 0 ? 4 : tier === 1 ? 2 : 0 });
+    const ms = tier === 2 ? 1024 : 2048;
+    if (lights.sun.shadow.mapSize.x !== ms) {
+      lights.sun.shadow.mapSize.set(ms, ms);
+      lights.sun.shadow.map?.dispose();
+      lights.sun.shadow.map = null; // three.js legt die Schattenkarte in der neuen Größe neu an
+    }
+    MAX_PR = Math.min(window.devicePixelRatio || 1, tier === 2 ? 1 : 1.5);
+    MIN_PR = Math.max(0.5, MAX_PR * 0.55);
+    dyn.ceil = Math.min(dyn.ceil, MAX_PR);
+    if (dyn.pr > MAX_PR) setPixelRatio(MAX_PR);
+    if (DEBUG) console.info('Grafikstufe:', TIER_NAMES[tier]);
+  }
+  if (gfx.tier) applyTier(gfx.tier);
   function setPixelRatio(pr) {
     dyn.pr = Math.round(pr * 100) / 100;
     renderer.setPixelRatio(dyn.pr);
@@ -529,11 +574,26 @@ async function boot() {
     dyn.block = Math.max(0, dyn.block - 1);
     if (dyn.ceilT > 0 && --dyn.ceilT === 0) dyn.ceil = MAX_PR;
     const target = FPS_CAP > 0 ? FPS_CAP : 60;
+    if (dyn.warm > 0) { dyn.warm--; return; } // die ersten Sekunden nach dem Laden nicht werten
+    gfx.cooldown = Math.max(0, gfx.cooldown - 1);
     if (dyn.pending) {
       // hat die letzte Absenkung etwas gebracht?
       const p = dyn.pending;
       dyn.pending = null;
+      if (p.tier !== undefined) {
+        if (p.skip-- > 0) { dyn.pending = p; return; } // erste Sekunde nach dem Umschalten nicht werten
+        // Stufe zurücknehmen, wenn sie nichts bringt (Engpass liegt woanders, z. B. CPU oder 50-Hz-Monitor)
+        if (fps < p.fps * 1.06) { applyTier(p.tier); gfx.locked = true; }
+        return;
+      }
       if (fps < p.fps * 1.06) { setPixelRatio(p.from); dyn.block = 30; return; }
+    }
+    // zuerst die Optik reduzieren (Bloom/MSAA/Schatten), erst danach die Auflösung
+    if (fps < target * 0.86 && !gfx.locked && gfx.tier < 2 && gfx.cooldown === 0) {
+      dyn.pending = { tier: gfx.tier, fps, skip: 1 };
+      applyTier(gfx.tier + 1);
+      gfx.cooldown = 3;
+      return;
     }
     if (fps < target * 0.86 && dyn.pr > MIN_PR && dyn.block === 0) {
       const from = dyn.pr;
@@ -578,10 +638,16 @@ async function boot() {
     let inp = null;
     if (playing) inp = input.state;
     events.length = 0;
-    truck.update(dt, inp, events);
+    // Fahrphysik in Teilschritten von max. 1/60 s: gleiches Fahrverhalten und gleiche Kollisionen
+    // auf schnellen und langsamen Rechnern (faire Bestenliste)
+    const steps = Math.max(1, Math.ceil(dt * 60 - 0.05));
+    for (let i = 0; i < steps; i++) {
+      truck.update(dt / steps, inp, events);
+      carCollisions(dt / steps);
+    }
     for (const ev of events) if (ev.type === 'bump') { audio.bump(ev.strength); iso.shake = Math.min(1, ev.strength * 0.08); cargoDamage(ev.strength); }
-    carCollisions();
     G.crashCd = Math.max(0, G.crashCd - dt);
+    G.bumpCd = Math.max(0, G.bumpCd - dt);
     G.fullCd = Math.max(0, G.fullCd - dt);
     G.gear = audio.updateEngine(truck, !G.paused && (G.state === 'play' || G.state === 'countdown' || G.state === 'ending'));
 
@@ -604,7 +670,6 @@ async function boot() {
       iso.orbit += dt * 0.06;
       iso.follow(ORIGIN, dt, 0.8);
       iso.setHeight(G.state === 'title' ? 76 : 60, dt, 1.5);
-      post.setTilt(3.0, 0.16);
       lights.setShadowSize(70);
       G.idle += dt;
     } else {
@@ -616,7 +681,6 @@ async function boot() {
       const look = lookTarget.set(truck.pos.x + truck.vel.x * 0.45, 0, truck.pos.y + truck.vel.y * 0.45);
       iso.follow(look, dt, G.state === 'countdown' ? 2.5 : 4);
       iso.setHeight(30 + Math.abs(truck.speed) * 0.45, dt, G.state === 'countdown' ? 2 : 1.5);
-      post.setTilt(2.4, 0.22);
       lights.setShadowSize(36);
     }
     // Cockpit-Ansicht nur während der Fahrt
@@ -628,7 +692,6 @@ async function boot() {
     post.setCamera(activeCam);
     if (pov) {
       cockpit.update(truck, dt, iso.shake);
-      post.setTilt(0);
       lights.setShadowSize(44);
       scene.fog.near = 70; scene.fog.far = 185;
     } else { scene.fog.near = 2000; scene.fog.far = 2400; }
@@ -719,7 +782,7 @@ async function boot() {
     if (debugEl) {
       fpsAcc += dt; fpsN++;
       if (fpsAcc > 0.5) {
-        debugEl.textContent = `${Math.round(fpsN / fpsAcc)} fps · ${dyn.pr.toFixed(2)}x · calls ${renderer.info.render.calls} · tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k · ${G.state}`;
+        debugEl.textContent = `${Math.round(fpsN / fpsAcc)} fps · ${TIER_NAMES[gfx.tier]} · ${dyn.pr.toFixed(2)}x · calls ${renderer.info.render.calls} · tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k · ${G.state}`;
         fpsAcc = 0; fpsN = 0;
       }
     }
@@ -750,7 +813,7 @@ async function boot() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
 
-  if (DEBUG) window.__game = { boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, startRound, toTitle, renderer, PRODUCTS, hud, skids };
+  if (DEBUG) window.__game = { gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, startRound, toTitle, renderer, PRODUCTS, hud, skids };
 }
 
 boot().catch((err) => {
