@@ -1,27 +1,72 @@
 // Touch-Steuerung fürs Smartphone (ändert am PC nichts)
 //
-// Linker Daumen: schwebender Joystick. In der Draufsicht zeigt er die Richtung auf dem Bildschirm,
-// in die der LKW fahren soll ("fahr dahin, wo ich zeige"): Das Spiel lenkt selbst dorthin, die
-// Auslenkung bestimmt das Tempo. Zeigt der Stick bei langsamer Fahrt deutlich nach hinten, setzt
-// der LKW zurück (fürs Profi-Andocken). Im Cockpit klassisch: links/rechts lenken, vor/zurück Gas/Bremse.
-// Rechter Daumen: Handbremse (halten) und Hupe.
+// Wie am PC, nur auf zwei Daumen verteilt:
+//  - linke Bildschirmhälfte: Lenken (Daumen aufsetzen, nach links/rechts ziehen, stufenlos)
+//  - rechte Bildschirmhälfte: Gas (nach oben ziehen) bzw. Bremse/Rückwärts (nach unten ziehen)
+// Beide "Sticks" erscheinen dort, wo der Daumen aufsetzt.
 import { clamp } from './util.js';
 
-const R = 62;            // Stick-Radius in px
-const DEAD = 0.18;       // Totzone (Anteil des Radius)
-const TAU = Math.PI * 2;
-const wrap = (a) => ((a % TAU) + TAU + Math.PI) % TAU - Math.PI;
+const R = 56;            // Stick-Weg in px
+const DEAD = 0.15;       // Totzone (Anteil des Wegs)
 
 export function isTouch() { return document.body.classList.contains('touch'); }
 
+// Ein schwebender Stick auf einer Achse ('x' = Lenken, 'y' = Gas)
+class AxisStick {
+  constructor(zone, axis) {
+    this.zone = zone;
+    this.axis = axis;
+    this.base = zone.querySelector('.t-base');
+    this.knob = zone.querySelector('.t-knob');
+    this.id = null;
+    this.value = 0;      // -1 … 1 (x: rechts positiv, y: oben positiv)
+    zone.addEventListener('pointerdown', (e) => {
+      if (this.id !== null) return;
+      e.preventDefault();
+      zone.setPointerCapture?.(e.pointerId);
+      this.id = e.pointerId;
+      this.ox = e.clientX; this.oy = e.clientY;
+      this.value = 0;
+      const r = zone.getBoundingClientRect();
+      this.base.style.transform = `translate(${e.clientX - r.left}px, ${e.clientY - r.top}px)`;
+      this.knob.style.transform = 'translate(0px, 0px)';
+      zone.classList.add('on');
+    });
+    zone.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.id) return;
+      let d = axis === 'x' ? e.clientX - this.ox : this.oy - e.clientY;
+      // Basis wandert mit, wenn der Daumen über den Weg hinaus zieht
+      if (Math.abs(d) > R * 1.4) {
+        const over = d - Math.sign(d) * R * 1.4;
+        if (axis === 'x') this.ox += over; else this.oy -= over;
+        d -= over;
+        const r = zone.getBoundingClientRect();
+        this.base.style.transform = `translate(${this.ox - r.left}px, ${this.oy - r.top}px)`;
+      }
+      const v = clamp(d / R, -1, 1);
+      this.value = v;
+      this.knob.style.transform = axis === 'x' ? `translate(${v * R}px, 0px)` : `translate(0px, ${-v * R}px)`;
+    });
+    const end = (e) => { if (e.pointerId === this.id) this.release(); };
+    zone.addEventListener('pointerup', end);
+    zone.addEventListener('pointercancel', end);
+  }
+  release() {
+    this.id = null;
+    this.value = 0;
+    this.zone.classList.remove('on');
+  }
+  get active() { return this.id !== null; }
+  // Wert ohne Totzone, neu auf 0 … 1 skaliert (Vorzeichen bleibt)
+  get v() {
+    const a = Math.abs(this.value);
+    return a < DEAD ? 0 : Math.sign(this.value) * (a - DEAD) / (1 - DEAD);
+  }
+}
+
 export class TouchControls {
-  constructor({ onHorn, onModeChange } = {}) {
-    this.onHorn = onHorn;
+  constructor({ onModeChange } = {}) {
     this.onModeChange = onModeChange;
-    this.stick = null;     // { id, ox, oy, jx, jy } (jy > 0 = nach oben)
-    this.brake = false;
-    this.brakeId = null;
-    this.reverse = false;
 
     // Gerät mit Touch als Hauptzeiger -> Touch-Modus. Berührung schaltet ihn ein, eine Fahrtaste aus
     // (z. B. Laptop mit Touchscreen an einer Event-Station).
@@ -32,72 +77,8 @@ export class TouchControls {
     }, true);
 
     this.root = document.getElementById('touch-ui');
-    this.zone = this.root.querySelector('.t-zone');
-    this.base = this.root.querySelector('.t-base');
-    this.knob = this.root.querySelector('.t-knob');
-    const brakeBtn = this.root.querySelector('.t-brake');
-    const hornBtn = this.root.querySelector('.t-horn');
-
-    // Joystick
-    this.zone.addEventListener('pointerdown', (e) => {
-      if (this.stick) return;
-      e.preventDefault();
-      this.zone.setPointerCapture?.(e.pointerId);
-      this.stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, jx: 0, jy: 0 };
-      this.base.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
-      this.knob.style.transform = 'translate(0px, 0px)';
-      this.root.classList.add('stick-on');
-    });
-    this.zone.addEventListener('pointermove', (e) => {
-      const s = this.stick;
-      if (!s || e.pointerId !== s.id) return;
-      let dx = e.clientX - s.ox, dy = e.clientY - s.oy;
-      const d = Math.hypot(dx, dy);
-      // Basis wandert mit, wenn der Daumen weit über den Rand hinaus zieht
-      if (d > R * 1.6) {
-        const k = (d - R * 1.6) / d;
-        s.ox += dx * k; s.oy += dy * k; dx -= dx * k; dy -= dy * k;
-        this.base.style.transform = `translate(${s.ox}px, ${s.oy}px)`;
-      }
-      const m = Math.min(1, Math.hypot(dx, dy) / R);
-      const a = Math.atan2(dy, dx);
-      s.jx = Math.cos(a) * m; s.jy = -Math.sin(a) * m;
-      this.knob.style.transform = `translate(${s.jx * R}px, ${-s.jy * R}px)`;
-    });
-    const endStick = (e) => {
-      if (!this.stick || e.pointerId !== this.stick.id) return;
-      this.stick = null;
-      this.reverse = false;
-      this.root.classList.remove('stick-on');
-    };
-    this.zone.addEventListener('pointerup', endStick);
-    this.zone.addEventListener('pointercancel', endStick);
-
-    // Handbremse (halten)
-    brakeBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      brakeBtn.setPointerCapture?.(e.pointerId);
-      this.brake = true; this.brakeId = e.pointerId;
-      brakeBtn.classList.add('on');
-    });
-    const endBrake = (e) => {
-      if (e.pointerId !== this.brakeId) return;
-      this.brake = false; this.brakeId = null;
-      brakeBtn.classList.remove('on');
-    };
-    brakeBtn.addEventListener('pointerup', endBrake);
-    brakeBtn.addEventListener('pointercancel', endBrake);
-
-    hornBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      hornBtn.classList.add('on');
-      this.onHorn?.();
-    });
-    const hornUp = () => hornBtn.classList.remove('on');
-    hornBtn.addEventListener('pointerup', hornUp);
-    hornBtn.addEventListener('pointercancel', hornUp);
-
-    // kein Kontextmenü / Markieren bei langem Drücken
+    this.steerStick = new AxisStick(this.root.querySelector('.t-steer'), 'x');
+    this.gasStick = new AxisStick(this.root.querySelector('.t-gas'), 'y');
     this.root.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
@@ -109,55 +90,21 @@ export class TouchControls {
   }
 
   reset() {
-    this.stick = null;
-    this.brake = false;
-    this.brakeId = null;
-    this.reverse = false;
-    this.root?.classList.remove('stick-on');
-    this.root?.querySelector('.t-brake')?.classList.remove('on');
+    this.steerStick?.release();
+    this.gasStick?.release();
   }
 
-  // Liefert { throttle, steer, brake } für truck.update() oder null, wenn nichts berührt wird.
-  // throttle bleibt -1/0/1 (Getriebe und Zugkraft wie mit Tastatur), das Tempo wird über eine
-  // Zielgeschwindigkeit je Auslenkung geregelt. steer ist stufenlos (-1 … 1, positiv = links).
-  drive(truck, pov) {
-    const brake = this.brake;
-    const s = this.stick;
-    if (!s) return brake ? { throttle: 0, steer: 0, brake } : null;
-    const mag = Math.hypot(s.jx, s.jy);
-    const m = clamp((mag - DEAD) / (1 - DEAD), 0, 1);
-    if (m <= 0) return { throttle: 0, steer: 0, brake };
+  // Liefert { throttle, steer } für truck.update() oder null, wenn nichts berührt wird.
+  // steer ist stufenlos (positiv = links wie Taste A). throttle bleibt -1/0/1 (Getriebe wie mit
+  // Tastatur); halb nach oben gezogen hält der LKW ein niedrigeres Tempo (feinfühliges Rangieren).
+  drive(truck) {
+    if (!this.steerStick.active && !this.gasStick.active) return null;
+    const steer = clamp(-this.steerStick.v * 1.15, -1, 1);
+    const g = this.gasStick.v;
     const v = truck.speed;
-    const fwdThrottle = (k) => (k > 0.92 || v < 1.5 + 13 * k * k ? 1 : 0);
-    const revThrottle = (k) => (v > -(1.5 + 4.5 * k) ? -1 : 0);
-
-    if (pov) {
-      const steer = clamp(-s.jx * 1.3, -1, 1);
-      const ky = clamp((Math.abs(s.jy) - 0.25) / 0.75, 0, 1);
-      const throttle = s.jy > 0.25 ? fwdThrottle(ky) : s.jy < -0.25 ? (v > 0.5 ? -1 : revThrottle(ky)) : 0;
-      return { throttle, steer, brake };
-    }
-
-    // Bildschirmrichtung -> Weltrichtung. Die Iso-Kamera schaut entlang -(1, 1.05, 1):
-    // "oben" auf dem Bildschirm = Welt (-1, 0, -1), "rechts" = Welt (1, 0, -1).
-    const wx = (s.jx - s.jy) * Math.SQRT1_2;
-    const wz = (-s.jx - s.jy) * Math.SQRT1_2;
-    const target = Math.atan2(wx, wz);           // Fahrtrichtung: forward = (sin h, cos h)
-    const d = wrap(target - truck.heading);
-    const ad = Math.abs(d);
-
-    // Rückwärts mit Hysterese: nur aus dem Stand bzw. langsamer Fahrt einlegen
-    if (this.reverse) { if (ad < Math.PI * 0.45 || v > 2) this.reverse = false; }
-    else if (ad > 2.3 && v < 1.5) this.reverse = true;
-
-    if (this.reverse) {
-      // Heck zeigt in Stick-Richtung; rückwärts dreht die Lenkung um
-      const dr = wrap(target - truck.heading - Math.PI);
-      return { throttle: revThrottle(m), steer: clamp(-dr * 2.2, -1, 1), brake };
-    }
-    // Starkes Wenden: Gas weg, damit der Bogen enger wird
-    let throttle = fwdThrottle(m);
-    if (ad > 1.6 && v > 6) throttle = 0;
-    return { throttle, steer: clamp(d * 2.2, -1, 1), brake };
+    let throttle = 0;
+    if (g > 0) throttle = g > 0.9 || v < 1.5 + 13.5 * g * g ? 1 : 0;
+    else if (g < 0) throttle = v > 0.5 || v > -(1.5 + 4.5 * -g) ? -1 : 0;
+    return { throttle, steer };
   }
 }

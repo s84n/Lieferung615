@@ -501,44 +501,37 @@ body.touch input { -webkit-user-select: text; user-select: text; touch-action: m
 @keyframes phoneTilt { 0%, 80%, 100% { transform: rotate(0); } 88% { transform: rotate(-90deg); } 94% { transform: rotate(-90deg); } }
 .title-left .press { display: table; }
 
-/* Touch-Steuerung im Spiel */
+/* Touch-Steuerung im Spiel: links lenken, rechts Gas/Bremse */
 #touch-ui { display: none; }
 body.touch #touch-ui { display: block; position: absolute; inset: 0; pointer-events: none; }
-.t-zone { position: absolute; left: 0; top: 0; bottom: 0; width: 55%; pointer-events: auto; touch-action: none; }
-.t-base {
-  position: absolute; left: 0; top: 0; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%;
-  background: rgba(255,255,255,0.18); border: 3px solid rgba(255,255,255,0.6); box-shadow: 0 4px 18px rgba(0,0,0,0.25);
-  opacity: 0; transition: opacity 0.12s; pointer-events: none;
-}
-#touch-ui.stick-on .t-base { opacity: 1; }
+.t-zone { position: absolute; top: 22%; bottom: 0; width: 50%; pointer-events: auto; touch-action: none; }
+.t-steer { left: 0; }
+.t-gas { right: 0; }
+.t-base { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+.t-zone.on .t-base { opacity: 1; }
+.t-track { position: absolute; border-radius: 999px; background: rgba(255,255,255,0.2); border: 3px solid rgba(255,255,255,0.6); box-shadow: 0 4px 18px rgba(0,0,0,0.25); }
+.t-steer .t-track { width: 172px; height: 56px; left: -86px; top: -28px; }
+.t-gas .t-track { width: 56px; height: 172px; left: -28px; top: -86px; }
 .t-knob {
-  position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
+  position: absolute; left: -29px; top: -29px; width: 58px; height: 58px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 11px; line-height: 1; font-weight: 900; color: var(--ink);
   background: var(--gold); border: 3px solid #fff; box-shadow: 0 4px 0 #9c7400, 0 6px 14px rgba(0,0,0,0.3);
 }
 .t-hint {
-  position: absolute; left: 4%; bottom: 34%; max-width: 40%; padding: 8px 14px; border-radius: 12px;
-  background: rgba(0,0,0,0.45); color: #fff; font-weight: 700; font-size: 14px;
+  position: absolute; bottom: 22%; padding: 8px 14px; border-radius: 12px; text-align: center;
+  background: rgba(0,0,0,0.45); color: #fff; font-weight: 800; font-size: 14px; line-height: 1.35;
   animation: hintFade 7s 1s both; pointer-events: none;
 }
+.t-steer .t-hint { left: 12%; }
+.t-gas .t-hint { right: 12%; }
 @keyframes hintFade { 0% { opacity: 0; } 8%, 80% { opacity: 1; } 100% { opacity: 0; } }
-#touch-ui.stick-on .t-hint { display: none; }
-.t-btn {
-  position: absolute; pointer-events: auto; touch-action: none; border: 3px solid #fff; border-radius: 50%;
-  font-family: 'Exo 2', sans-serif; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  box-shadow: 0 5px 0 rgba(0,0,0,0.3), 0 8px 18px rgba(0,0,0,0.3); transition: transform 0.06s; padding: 0;
-}
-.t-btn.on { transform: translateY(3px) scale(0.95); box-shadow: 0 2px 0 rgba(0,0,0,0.3), 0 4px 10px rgba(0,0,0,0.3); }
-.t-brake {
-  right: max(26px, env(safe-area-inset-right)); bottom: 118px; width: 108px; height: 108px;
-  background: rgba(181, 0, 47, 0.82);
-}
-.t-brake b { font-size: 21px; font-weight: 900; font-style: italic; letter-spacing: 0.04em; }
-.t-brake small { font-size: 10px; font-weight: 700; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.06em; }
-.t-brake.on { background: rgba(245, 184, 0, 0.92); color: var(--ink); }
-.t-horn {
-  right: calc(max(26px, env(safe-area-inset-right)) + 122px); bottom: 128px; width: 62px; height: 62px;
-  background: rgba(29, 39, 51, 0.6); font-size: 28px;
-}
+.t-zone.on .t-hint { display: none; }
+
+/* Schlankes HUD auf dem Handy: keine Auftragsliste, kein Tacho (Ziele stehen als Marker im Bild) */
+body.touch .orders, body.touch .hud-br, body.touch .view-btn .vb-txt small { display: none; }
+/* Ladefläche wandert unter die Punkte (unten links liegt der Lenk-Daumen) */
+body.touch .hud-bl { bottom: auto; top: 118px; }
 
 /* Hochformat-Hinweis */
 #rotate-hint { display: none; }
@@ -570,6 +563,4 @@ body.touch #touch-ui { display: block; position: absolute; inset: 0; pointer-eve
   .tutorial, .results { zoom: 0.5; }
   .hud-tl, .hud-bl, .hud-br, .hud-timer { zoom: 0.56; }
   .hud-tr, .view-btn { zoom: 0.62; }
-  .t-brake { bottom: 84px; width: 92px; height: 92px; }
-  .t-horn { bottom: 92px; right: calc(max(26px, env(safe-area-inset-right)) + 104px); width: 54px; height: 54px; font-size: 24px; }
 }

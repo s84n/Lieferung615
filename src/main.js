@@ -8,7 +8,7 @@ import '@fontsource/exo-2/latin-800-italic.css';
 import '@fontsource/exo-2/latin-900-italic.css';
 import './styles.css';
 import * as THREE from 'three';
-import { ROUND_TIME, TILE, DEBUG, QUALITY, FPS_CAP, VERSION } from './config.js';
+import { ROUND_TIME, TILE, DEBUG, QUALITY, FPS_CAP, VERSION, MOBILE } from './config.js';
 import { loadImage, damp, mulberry32 } from './util.js';
 import { createRenderer, IsoCamera, createLights } from './render/renderer.js';
 import { createPost } from './render/post.js';
@@ -85,7 +85,6 @@ async function boot() {
 
   // Smartphone: Touch-Steuerung, Kamera etwas näher dran, im Hochformat pausieren
   const touch = new TouchControls({
-    onHorn() { audio.init(); if (G.state === 'play') audio.horn(); },
     onModeChange(on) { iso.zoom = on ? 0.82 : 1; iso.resize(); updatePause(); },
   });
   iso.zoom = isTouch() ? 0.82 : 1; iso.resize();
@@ -133,7 +132,7 @@ async function boot() {
   applyBakedAOTo(city.root, jibs);
 
   const traffic = new Traffic(map, scene);
-  traffic.spawnPeds(34);
+  traffic.spawnPeds(MOBILE ? 18 : 34); // Handy: weniger Fußgänger (CPU)
   traffic.spawnCars(14);
 
   // ---------- Spielzustand ----------
@@ -595,7 +594,9 @@ async function boot() {
   // Optik reduziert, bevor die Auflösung sinkt. Stufe 0 = alles, 1 = ohne Bloom und mit höchstens 2× MSAA,
   // 2 = ohne Bloom, ohne MSAA, Schattenkarte 1024², Pixeldichte max. 1. Rein optisch, ändert nichts am Spiel.
   const TIER_NAMES = ['Hoch', 'Mittel', 'Schnell'];
-  const gfx = { tier: QUALITY === 'low' ? 2 : 0, locked: QUALITY !== 'auto', cooldown: 0 };
+  // Handy: startet direkt auf "Schnell" (kleiner Bildschirm, Bloom/MSAA/große Schattenkarte bringen dort
+  // kaum etwas, kosten aber Akku und Wärme), allerdings mit Pixeldichte bis 1,25 statt 1.
+  const gfx = { tier: QUALITY === 'low' || (MOBILE && QUALITY === 'auto') ? 2 : 0, locked: QUALITY !== 'auto', cooldown: 0 };
   function applyTier(tier) {
     gfx.tier = tier;
     post.setQuality({ bloom: tier === 0, msaa: tier === 0 ? 4 : tier === 1 ? 2 : 0 });
@@ -605,7 +606,7 @@ async function boot() {
       lights.sun.shadow.map?.dispose();
       lights.sun.shadow.map = null; // three.js legt die Schattenkarte in der neuen Größe neu an
     }
-    MAX_PR = Math.min(window.devicePixelRatio || 1, tier === 2 ? 1 : 1.5);
+    MAX_PR = Math.min(window.devicePixelRatio || 1, tier === 2 ? (MOBILE ? 1.25 : 1) : 1.5);
     MIN_PR = Math.max(0.5, MAX_PR * 0.55);
     dyn.ceil = Math.min(dyn.ceil, MAX_PR);
     if (dyn.pr > MAX_PR) setPixelRatio(MAX_PR);
@@ -691,8 +692,8 @@ async function boot() {
     let inp = null;
     if (playing) {
       inp = input.state;
-      const t = touch.drive(truck, viewMode === 'pov');
-      if (t) inp = { ...inp, ...t, brake: inp.brake || t.brake };
+      const t = touch.drive(truck);
+      if (t) inp = { ...inp, ...t };
     }
     events.length = 0;
     // Fahrphysik in Teilschritten von max. 1/60 s: gleiches Fahrverhalten und gleiche Kollisionen

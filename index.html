@@ -16,11 +16,14 @@
   <div id="hud" class="hidden">
     <!-- Touch-Steuerung (nur auf Smartphone/Tablet sichtbar) -->
     <div id="touch-ui">
-      <div class="t-zone"></div>
-      <div class="t-base"><div class="t-knob"></div></div>
-      <div class="t-hint">Daumen aufsetzen und in Fahrtrichtung ziehen</div>
-      <button class="t-btn t-horn" type="button" aria-label="Hupe">📯</button>
-      <button class="t-btn t-brake" type="button" aria-label="Handbremse"><b>DRIFT</b><small>Handbremse</small></button>
+      <div class="t-zone t-steer">
+        <div class="t-base"><div class="t-track"></div><div class="t-knob"></div></div>
+        <div class="t-hint">◀ Lenken ▶</div>
+      </div>
+      <div class="t-zone t-gas">
+        <div class="t-base"><div class="t-track"></div><div class="t-knob"></div></div>
+        <div class="t-hint">▲ Gas<br>▼ Bremse / Rückwärts</div>
+      </div>
     </div>
     <div class="hud-tl">
       <div class="panel score-panel">
@@ -100,7 +103,7 @@
       <div class="tut-grid">
         <div class="tut-card t-only">
           <div class="pu-row"><span>👍</span><span>🕹️</span></div>
-          <p><b>Fahren:</b> Linken Daumen aufsetzen und in die Richtung ziehen, in die der LKW fahren soll. Weit ziehen = schnell. Nach hinten ziehen = rückwärts. Rechts: <b>Drift</b> (Handbremse) und Hupe.</p>
+          <p><b>Fahren:</b> Linker Daumen <b>lenkt</b> (nach links/rechts ziehen). Rechter Daumen nach oben = <b>Gas</b>, nach unten = <b>Bremse / Rückwärts</b>. Halb ziehen = langsam.</p>
         </div>
         <div class="tut-card k-only">
           <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>oder</span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></div>

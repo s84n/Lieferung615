@@ -4,8 +4,9 @@
 //  - Oberseiten: AO direkt aus der Textur (Hauskanten, Bäume, Zäune, Ecken)
 //  - Wände: Kontaktschatten zum Boden + Verdeckung durch gegenüberliegende Gebäude
 import * as THREE from 'three';
+import { MOBILE } from '../config.js';
 
-const RES = 2048;          // Texel pro Kante
+const RES = MOBILE ? 1024 : 2048; // Texel pro Kante (Handy: schneller geladen, weniger Speicher)
 const EXTENT = 96;         // Welt-Halbbreite der AO-Textur (Stadt + Rand)
 const HMAX = 25.5;         // Höhenbereich (8 Bit, 0,1er Schritte)
 
