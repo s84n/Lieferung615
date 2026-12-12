@@ -29,13 +29,14 @@ export class IsoCamera {
     this.orbit = 0;           // Zusatzwinkel (Titel-Kamerafahrt)
     this.distance = 120;
     this.shake = 0;
+    this.zoom = 1;            // < 1 = näher dran (Smartphone)
     this.resize();
   }
   resize() {
     const a = window.innerWidth / window.innerHeight;
     // gleiche sichtbare Fläche bei jedem Seitenverhältnis (Bezug 16:9): Breitbild sieht nicht mehr
     // von der Stadt als ein 16:10-Laptop oder ein 4:3-Beamer (Fairness zwischen den Stationen)
-    const h = this.height / 2 * Math.sqrt((16 / 9) / a);
+    const h = this.height / 2 * Math.sqrt((16 / 9) / a) * this.zoom;
     this.cam.left = -h * a; this.cam.right = h * a; this.cam.top = h; this.cam.bottom = -h;
     this.cam.updateProjectionMatrix();
   }

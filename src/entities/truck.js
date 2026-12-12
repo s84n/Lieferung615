@@ -173,8 +173,9 @@ export class Truck {
     const boostMul = (this.boost > 0 ? 1.35 : 1) * (this.chef > 0 ? 1.2 : 1);
     const vMax = 15 * boostMul;
     const control = this.stun > 0 ? 0.25 : 1;
-    let throttle = input ? (input.up ? 1 : 0) - (input.down ? 1 : 0) : 0;
-    let steerIn = input ? (input.left ? 1 : 0) - (input.right ? 1 : 0) : 0;
+    // Tastatur: up/down/left/right; Touch liefert throttle (-1/0/1) und steer (stufenlos) direkt
+    let throttle = input ? input.throttle ?? (input.up ? 1 : 0) - (input.down ? 1 : 0) : 0;
+    let steerIn = input ? input.steer ?? (input.left ? 1 : 0) - (input.right ? 1 : 0) : 0;
     const handbrake = input?.brake;
     throttle *= control;
 

@@ -28,6 +28,7 @@ import { Orders } from './game/orders.js';
 import { Hazards } from './game/hazards.js';
 import { loadScores, saveScore, rankFor } from './game/score.js';
 import { Input } from './input.js';
+import { TouchControls, isTouch } from './touch.js';
 import { GameAudio } from './audio/audio.js';
 import { HUD } from './ui/hud.js';
 import { showScreen, renderBoard, showResults, showResultBoard, submitEntry } from './ui/screens.js';
@@ -76,10 +77,25 @@ async function boot() {
   const audio = new GameAudio();
   const hud = new HUD(map, thumbs);
   const settings = new Settings(audio, {
-    onOpenChange(open) { G.paused = open && (G.state === 'play' || G.state === 'countdown'); input.keys.clear(); },
+    onOpenChange() { updatePause(); input.keys.clear(); touch.reset(); },
   });
   // Erste Interaktion schaltet Audio frei (Browser-Vorgabe) -> Soundtrack läuft schon im Titel
   window.addEventListener('pointerdown', () => audio.init(), { once: true });
+  window.addEventListener('touchend', () => audio.init(), { once: true }); // iOS gibt Ton erst hier frei
+
+  // Smartphone: Touch-Steuerung, Kamera etwas näher dran, im Hochformat pausieren
+  const touch = new TouchControls({
+    onHorn() { audio.init(); if (G.state === 'play') audio.horn(); },
+    onModeChange(on) { iso.zoom = on ? 0.82 : 1; iso.resize(); updatePause(); },
+  });
+  iso.zoom = isTouch() ? 0.82 : 1; iso.resize();
+  const portrait = matchMedia('(orientation: portrait)');
+  function updatePause() {
+    const block = settings?.open || (isTouch() && portrait.matches);
+    G.paused = !!block && (G.state === 'play' || G.state === 'countdown');
+    if (G.paused) touch.reset();
+  }
+  portrait.addEventListener?.('change', updatePause);
 
   // LKW + Schatten-Blob (Design aus der letzten Wahl)
   const SKIN_KEY = 'lieferung615.skin';
@@ -393,15 +409,8 @@ async function boot() {
       else document.exitFullscreen?.();
     }
     if (inField && G.state === 'results' && e.code !== 'Enter') audio.key();
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      if (G.state === 'title') { audio.init(); audio.beep(); toGarage(); }
-      else if (G.state === 'garage') { audio.beep(); confirmSkin(); }
-      else if (G.state === 'tutorial') { audio.beep(); startRound(); }
-      else if (G.state === 'results') {
-        if (!G.savedId) saveResult();
-        else toTitle();
-      }
-    }
+    // e.key: virtuelle Handy-Tastaturen melden Enter oft ohne e.code
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.key === 'Enter') confirmAction();
     if (G.state === 'garage') {
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') chooseSkin(-1);
       if (e.code === 'ArrowRight' || e.code === 'KeyD') chooseSkin(1);
@@ -410,6 +419,50 @@ async function boot() {
     if (!inField && e.code === 'KeyC' && (G.state === 'play' || G.state === 'countdown')) toggleView();
     if (e.code === 'Escape' && (G.state === 'play' || G.state === 'countdown' || G.state === 'tutorial' || G.state === 'garage')) toTitle();
   });
+
+  // Enter bzw. Tippen: nächster Schritt im Menüablauf
+  function confirmAction() {
+    if (G.state === 'title') { audio.init(); audio.beep(); toGarage(); }
+    else if (G.state === 'garage') { audio.beep(); confirmSkin(); }
+    else if (G.state === 'tutorial') { audio.beep(); startRound(); }
+    else if (G.state === 'results') {
+      if (!G.savedId) saveResult();
+      else toTitle();
+    }
+  }
+
+  // ---------- Tippen / Klicken in den Menüs ----------
+  // Smartphone: Vollbild + Querformat sperren (geht nur mit Nutzergeste, auf dem iPhone gar nicht)
+  function mobileFullscreen() {
+    if (!isTouch() || document.fullscreenElement) return;
+    const p = document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    p?.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+  }
+  document.querySelectorAll('[data-act]').forEach((el) => el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const act = el.dataset.act;
+    if (act === 'confirm') { if (G.state === 'title') mobileFullscreen(); confirmAction(); }
+    else if (G.state === 'garage') chooseSkin(act === 'next' ? 1 : -1);
+  }));
+  // Titel und Tutorial: Tippen irgendwo genügt
+  document.getElementById('screen-title').addEventListener('click', () => {
+    if (G.state !== 'title') return;
+    mobileFullscreen();
+    confirmAction();
+  });
+  document.getElementById('screen-tutorial').addEventListener('click', () => { if (G.state === 'tutorial') confirmAction(); });
+  // Garage: wischen wechselt das Design
+  {
+    const gs = document.getElementById('screen-garage');
+    let sx = null, sy = 0;
+    gs.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; });
+    gs.addEventListener('pointerup', (e) => {
+      if (sx === null || G.state !== 'garage') return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      sx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) chooseSkin(dx < 0 ? 1 : -1);
+    });
+  }
 
   window.addEventListener('resize', () => {
     renderer.setPixelRatio(dyn.pr);
@@ -636,7 +689,11 @@ async function boot() {
 
     // Steuerung
     let inp = null;
-    if (playing) inp = input.state;
+    if (playing) {
+      inp = input.state;
+      const t = touch.drive(truck, viewMode === 'pov');
+      if (t) inp = { ...inp, ...t, brake: inp.brake || t.brake };
+    }
     events.length = 0;
     // Fahrphysik in Teilschritten von max. 1/60 s: gleiches Fahrverhalten und gleiche Kollisionen
     // auf schnellen und langsamen Rechnern (faire Bestenliste)

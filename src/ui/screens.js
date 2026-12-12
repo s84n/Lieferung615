@@ -49,7 +49,8 @@ export function showResults(stats, rank) {
 
 function setHint(msg) {
   const h = $('entry-hint');
-  h.textContent = msg || 'ENTER = weiter · beide Felder ausfüllen';
+  const touch = document.body.classList.contains('touch');
+  h.textContent = msg || (touch ? 'Beide Felder ausfüllen, dann Speichern' : 'ENTER = weiter · beide Felder ausfüllen');
   h.classList.toggle('warn', !!msg);
 }
 
