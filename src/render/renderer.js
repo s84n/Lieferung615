@@ -69,6 +69,18 @@ const DAY = [
   { p: 0.8, elev: 34, sun: '#ffcf94', sunI: 1.95, sky: '#e6dccf', ground: '#6f5f48', hemiI: 0.6, bg: '#c3cfd8', env: 0.24, tint: [1.05, 0.98, 0.92] },
   { p: 1.0, elev: 15, sun: '#ff7a3a', sunI: 1.55, sky: '#dc9c8c', ground: '#4f3f3a', hemiI: 0.48, bg: '#e0947a', env: 0.16, tint: [1.12, 0.93, 0.84] },
 ];
+// Palette der Stufen "Hoch"/"Mittel": kühles Himmelslicht gegen warme Sonne (blaue statt braune Schatten),
+// abends heller, damit die Stadt mit Laternen und Fenstern leuchtet statt zu versumpfen
+const DAY_FX = [
+  { ...DAY[0], sun: '#ffa564', sunI: 1.75, sky: '#a3b6ea', ground: '#6a5a58', hemiI: 0.95, env: 0.26, tint: [1.03, 0.98, 0.96] },
+  { ...DAY[1], sunI: 2.2, sky: '#c3d8fa', hemiI: 0.8, tint: [1.02, 1.0, 0.98] },
+  { ...DAY[2], sunI: 2.45, sky: '#c4defd', hemiI: 0.82 },
+  { ...DAY[3], sun: '#ffc487', sunI: 2.15, sky: '#b9c8f0', hemiI: 0.8, tint: [1.03, 0.99, 0.96] },
+  { ...DAY[4], sun: '#ff8a4a', sunI: 1.6, sky: '#7f93df', ground: '#574a5c', hemiI: 0.85, bg: '#b98a9c', env: 0.24, tint: [1.03, 0.97, 0.97] },
+];
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// Schattenkamera nur versetzen, wenn das Ziel so weit weg ist oder so viel Zeit vergangen ist
+const SHADOW_MOVE = 3, SHADOW_MS = 250;
 const _ca = new THREE.Color(), _cb = new THREE.Color();
 const lerpCol = (target, a, b, t) => target.copy(_ca.set(a)).lerp(_cb.set(b), t);
 
@@ -95,6 +107,10 @@ export function createLights(scene, renderer) {
 
   // Sonnenrichtung (wird vom Tageslauf gesetzt) + Licht-Basis wie die Schattenkamera (lookAt mit up = +Y)
   const offset = new THREE.Vector3(-28, 55, 18);
+  const sunDir = offset.clone(); // aktueller Sonnenstand; offset übernimmt ihn beim nächsten Versetzen
+  const anchor = new THREE.Vector3(1e9, 0, 0);
+  let anchorT = -1e9;
+  let day = DAY;
   const lz = new THREE.Vector3(), lx = new THREE.Vector3(), ly = new THREE.Vector3();
   const updateBasis = () => {
     lz.copy(offset).normalize();
@@ -107,12 +123,16 @@ export function createLights(scene, renderer) {
   const tint = new THREE.Vector3(1, 1, 1);
   return {
     sun, hemi, tint,
+    night: 0,            // 0 = Tag, 1 = Feierabend (Fenster, Laternen, Scheinwerfer)
+    shadowDirty: true,   // Stadtschatten neu zeichnen (siehe shadowcache.js)
+    setFx(on) { day = on ? DAY_FX : DAY; },
     // p in [0,1]: Sonnenstand, Lichtfarben und Himmel interpolieren
     setTimeOfDay(p) {
       p = Math.min(1, Math.max(0, p));
       let i = 0;
-      while (i < DAY.length - 2 && p > DAY[i + 1].p) i++;
-      const a = DAY[i], b = DAY[i + 1];
+      while (i < day.length - 2 && p > day[i + 1].p) i++;
+      const a = day[i], b = day[i + 1];
+      this.night = Math.max(0.6 * (1 - smooth(0, 0.17, p)), smooth(0.68, 0.94, p));
       const t = (p - a.p) / (b.p - a.p);
       const k = t * t * (3 - 2 * t);
       const mix = (x, y) => x + (y - x) * k;
@@ -127,10 +147,11 @@ export function createLights(scene, renderer) {
       // Sonne wandert von Ost (morgens) über Süd nach West (abends)
       const elev = THREE.MathUtils.degToRad(mix(a.elev, b.elev));
       const az = THREE.MathUtils.degToRad(210 - p * 130); // mittags ≈ bisherige Lichtrichtung
-      offset.set(Math.cos(az) * Math.cos(elev), Math.sin(elev), Math.sin(az) * Math.cos(elev)).multiplyScalar(70);
-      updateBasis();
+      sunDir.set(Math.cos(az) * Math.cos(elev), Math.sin(elev), Math.sin(az) * Math.cos(elev)).multiplyScalar(70);
     },
     setShadowSize(s) {
+      if (s === shadowHalf) return;
+      anchorT = -1e9; // sofort neu ausrichten
       shadowHalf = s;
       sun.shadow.camera.left = -s; sun.shadow.camera.right = s;
       sun.shadow.camera.top = s; sun.shadow.camera.bottom = -s;
@@ -138,6 +159,14 @@ export function createLights(scene, renderer) {
       sun.shadow.normalBias = Math.max(0.03, (2 * s / sun.shadow.mapSize.x) * 1.5);
     },
     follow(target) {
+      // Zwischen zwei Versetzungen bleibt alles stehen, dann kann die Stadt aus dem Schatten-Cache kommen
+      const now = performance.now();
+      if (now - anchorT < SHADOW_MS && Math.hypot(target.x - anchor.x, target.z - anchor.z) < SHADOW_MOVE) return;
+      anchorT = now;
+      anchor.copy(target);
+      offset.copy(sunDir);
+      updateBasis();
+      this.shadowDirty = true;
       // im Lichtraum auf das Texel-Raster der Shadow-Map einrasten -> keine flimmernden Schattenkanten
       const texel = (2 * shadowHalf) / sun.shadow.mapSize.x;
       const t = snapped.set(target.x, 0, target.z);

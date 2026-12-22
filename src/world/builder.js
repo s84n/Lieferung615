@@ -45,6 +45,9 @@ export function roofGeo(w, h, d) {
   });
 }
 
+// Farben, die abends leuchten: Farbe -> (x, y, z) => glow (siehe ao.js). Gefüllt in city.js.
+export const GLOW = new Map();
+
 export class StaticBuilder {
   // flatSink: anderer Builder, der die schattenlosen Teile sammelt (z. B. stadtweit in wenigen Kacheln
   // statt je Block ein zweites Mesh -> keine zusätzlichen Draw-Calls)
@@ -66,6 +69,7 @@ export class StaticBuilder {
     const col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill(GLOW.get(color)?.(x, y, z) ?? 0), 1));
     g.clearGroups();
     (this._flat ? (this.flatSink || this).flatParts : this.parts).push(g);
     return this;

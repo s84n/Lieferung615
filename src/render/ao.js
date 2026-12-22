@@ -16,6 +16,9 @@ const uniforms = {
   aoRect: { value: new THREE.Vector4(-EXTENT, EXTENT, 1 / (2 * EXTENT), -1 / (2 * EXTENT)) },
 };
 
+// Abendlicht der Fenster/Laternen (0 = aus), gesetzt vom Tageslauf
+export const cityNight = { value: 0 };
+
 const HEIGHT_MAT = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
   vertexShader: /* glsl */`
@@ -120,15 +123,23 @@ export function applyBakedAO(material) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.aoTex = uniforms.aoTex;
     shader.uniforms.aoRect = uniforms.aoRect;
+    shader.uniforms.uNight = cityNight;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vAoPos;\nvarying vec3 vAoNrm;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAoPos;\nvarying vec3 vAoNrm;\n#ifdef USE_COLOR\nattribute float glow; varying float vGlow;\n#endif')
       .replace('#include <project_vertex>', `#include <project_vertex>
         vAoPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vAoNrm = normalize(mat3(modelMatrix) * objectNormal);`);
+        vAoNrm = normalize(mat3(modelMatrix) * objectNormal);
+        #ifdef USE_COLOR
+          vGlow = glow;
+        #endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D aoTex; uniform vec4 aoRect;
         varying vec3 vAoPos; varying vec3 vAoNrm;
+        uniform float uNight;
+        #ifdef USE_COLOR
+          varying float vGlow;
+        #endif
         float aoHeight(vec2 xz) { return texture2D(aoTex, (xz - aoRect.xy) * aoRect.zw).g * ${HMAX.toFixed(1)}; }
         float bakedAO() {
           vec2 uv = (vAoPos.xz - aoRect.xy) * aoRect.zw;
@@ -151,6 +162,16 @@ export function applyBakedAO(material) {
           float hz = s / sqrt(1.0 + s * s);
           return mix(0.62, 1.0, contact) * (1.0 - 0.35 * hz);
         }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        #ifdef USE_COLOR
+          // glow: 0 = nichts, bis 1 = Fenster (Wert = wann es angeht), 2 = Lampe
+          if (vGlow > 0.01 && uNight > 0.0) {
+            float on = smoothstep(vGlow * 0.6, vGlow * 0.6 + 0.12, uNight);
+            vec3 warm = mix(vec3(1.0, 0.27, 0.02), vec3(1.0, 0.42, 0.07), fract(vGlow * 7.3));
+            totalEmissiveRadiance += vGlow > 1.5 ? vec3(3.2, 2.3, 1.2) * uNight : warm * on * (0.85 + 0.5 * fract(vGlow * 13.7));
+            diffuseColor.rgb *= 1.0 - 0.85 * on;
+          }
+        #endif`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         float bAO = bakedAO();
         reflectedLight.indirectDiffuse *= bAO;

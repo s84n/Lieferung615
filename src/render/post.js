@@ -104,7 +104,9 @@ export function createPost(renderer, scene, camera) {
 
   return {
     composer, bloom, grade, resize,
-    setCamera(cam) { renderPass.camera = cam; },
+    setCamera(cam) { renderPass.camera = cam; renderPass.scene = scene; bloom.threshold = 1.05; },
+    // andere Szene (Garage) durch dieselbe Kette schicken, damit auch sie Kantenglättung bekommt
+    setScene(sc, cam) { renderPass.scene = sc; renderPass.camera = cam; bloom.threshold = 1.6; },
     // Qualitätsstufe zur Laufzeit: Bloom an/aus, MSAA-Obergrenze
     setQuality({ bloom: bloomOn, msaa: m }) {
       bloom.enabled = bloomOn;

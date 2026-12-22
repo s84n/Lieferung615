@@ -1,5 +1,6 @@
 // Canvas-Texturen: Logo-Flächen, Schilder, Straßenmarkierungen
 import * as THREE from 'three';
+import { mulberry32 } from '../util.js';
 
 let logoImg = null;
 let elementsImg = null;
@@ -139,4 +140,55 @@ export function circleIconTexture(drawFn, size = 256) {
   const g = c.getContext('2d');
   drawFn(g, size);
   return toTex(c);
+}
+
+// Asphalt: Körnung, hellere/dunklere Flicken, Teerfugen. Kachelbar; repeat = Kacheln über die Stadt
+export function asphaltTexture(repeat) {
+  const S = 1024;
+  const rng = mulberry32(4711);
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5b626d';
+  g.fillRect(0, 0, S, S);
+  // an den Rändern umlaufend zeichnen, damit keine Kachelkanten sichtbar sind
+  const wrap = (r, x, y, fn) => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) if (x + dx > -r && x + dx < S + r && y + dy > -r && y + dy < S + r) fn(x + dx, y + dy); };
+  for (let i = 0; i < 46; i++) {
+    const r = 60 + rng() * 150, a = 0.05 + rng() * 0.07, col = rng() < 0.5 ? '20,24,34' : '150,160,176';
+    wrap(r, rng() * S, rng() * S, (x, y) => {
+      const grd = g.createRadialGradient(x, y, 0, x, y, r);
+      grd.addColorStop(0, `rgba(${col},${a})`); grd.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = grd; g.fillRect(x - r, y - r, r * 2, r * 2);
+    });
+  }
+  // ausgebesserte Stellen
+  for (let i = 0; i < 4; i++) {
+    const w = 60 + rng() * 120, h = 50 + rng() * 80;
+    const x = rng() * (S - w), y = rng() * (S - h);
+    g.fillStyle = 'rgba(48,53,62,0.3)'; g.fillRect(x, y, w, h);
+    g.strokeStyle = 'rgba(34,38,46,0.28)'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+  }
+  // Risse / Teerfugen
+  g.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    let x = 90 + rng() * (S - 180), y = 90 + rng() * (S - 180), a = rng() * 6.28;
+    g.strokeStyle = `rgba(26,29,35,${0.16 + rng() * 0.16})`; g.lineWidth = 1.5 + rng() * 1.5;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 9; k++) {
+      a += (rng() - 0.5) * 1.1;
+      x = Math.min(S - 8, Math.max(8, x + Math.cos(a) * 20)); y = Math.min(S - 8, Math.max(8, y + Math.sin(a) * 20));
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  const img = g.getImageData(0, 0, S, S), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (rng() - 0.5) * 26 + (rng() < 0.012 ? 28 : 0);
+    d[i] += n; d[i + 1] += n; d[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  const t = toTex(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  return t;
 }

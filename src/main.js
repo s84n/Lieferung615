@@ -17,9 +17,11 @@ import { BossCall, CHEF_BOOST } from './game/boss.js';
 import { CityMap } from './world/map.js';
 import { buildCity } from './world/city.js';
 import { Local, mergeByMaterial } from './world/builder.js';
-import { bakeAO, applyBakedAOTo } from './render/ao.js';
+import { bakeAO, applyBakedAO, applyBakedAOTo, cityNight } from './render/ao.js';
 import { setLogo, setElementsLogo, blobTexture, SKINS } from './world/textures.js';
 import { SkidMarks } from './world/skids.js';
+import { installShadowCache } from './render/shadowcache.js';
+import { Particles, NightLights } from './render/effects.js';
 import { createGarage } from './render/garage.js';
 import { renderThumbnails, PRODUCTS } from './world/products.js';
 import { Truck, buildTruckModel } from './entities/truck.js';
@@ -130,6 +132,11 @@ async function boot() {
   const jibs = city.dynamic.cranes.map((c) => c.jib);
   bakeAO(renderer, [city.root, ...parked], jibs);
   applyBakedAOTo(city.root, jibs);
+  city.extraMaterials.forEach(applyBakedAO);
+  const shadowCache = installShadowCache(renderer, lights, [city.root, ...parked], jibs);
+  const particles = new Particles(scene);
+  const nightLights = new NightLights(scene, city.dynamic.lamps);
+  const sites = map.customers.filter((c) => c.type === 'site');
 
   const traffic = new Traffic(map, scene);
   traffic.spawnPeds(MOBILE ? 18 : 34); // Handy: weniger Fußgänger (CPU)
@@ -176,6 +183,7 @@ async function boot() {
       G.score += pts;
       G.deliveries++;
       audio.deliver(G.combo);
+      particles.confetti(spot.x, spot.z);
       hud.float(new THREE.Vector3(spot.x, 3, spot.z), `+${pts}<small>${notes.join(' · ') || 'geliefert'}</small>`, 'plus');
       if (order.urgent) hud.toast('🚨 Notfall gerettet! Doppelte Punkte', 'gold', 1500);
       else if (docked) hud.toast('🅿️ Profi-Andocken!', 'gold', 1100);
@@ -359,6 +367,7 @@ async function boot() {
     boss.reset(SEED);
     truck.chef = 0;
     G.urgentDone = 0; G.docks = 0; G.damaged = 0;
+    particles.clear();
     hud.clearOrders();
     hud.cargoKey = null;
     refreshHUD();
@@ -555,6 +564,7 @@ async function boot() {
           if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') {
             G.crashCd = 1.2;
             G.crashes++;
+            particles.sparks((car.pos.x + truck.pos.x) / 2, 0.8, (car.pos.z + truck.pos.y) / 2, impact / 8);
             G.score = Math.max(0, G.score - 25);
             G.combo = 0;
             truck.speed *= 0.5;
@@ -597,8 +607,20 @@ async function boot() {
   // Handy: startet direkt auf "Schnell" (kleiner Bildschirm, Bloom/MSAA/große Schattenkarte bringen dort
   // kaum etwas, kosten aber Akku und Wärme), allerdings mit Pixeldichte bis 1,25 statt 1.
   const gfx = { tier: QUALITY === 'low' || (MOBILE && QUALITY === 'auto') ? 2 : 0, locked: QUALITY !== 'auto', cooldown: 0 };
+  // Effekte je Stufe: Hoch = alles, Mittel = halbe Partikelmenge, Schnell/Handy = nichts davon
+  function applyFx(tier) {
+    const on = tier < 2;
+    gfx.fx = on;
+    lights.setFx(on);
+    city.setFx(on);
+    truck.setSilhouette(on);
+    particles.setAmount([1, 0.5, 0][tier]);
+    nightLights.on = on;
+    if (!on) { cityNight.value = 0; nightLights.update(0, truck, [], 0); truck.ud.headMat.emissiveIntensity = 1.5; }
+  }
   function applyTier(tier) {
     gfx.tier = tier;
+    applyFx(tier);
     post.setQuality({ bloom: tier === 0, msaa: tier === 0 ? 4 : tier === 1 ? 2 : 0 });
     const ms = tier === 2 ? 1024 : 2048;
     if (lights.sun.shadow.mapSize.x !== ms) {
@@ -612,7 +634,7 @@ async function boot() {
     if (dyn.pr > MAX_PR) setPixelRatio(MAX_PR);
     if (DEBUG) console.info('Grafikstufe:', TIER_NAMES[tier]);
   }
-  if (gfx.tier) applyTier(gfx.tier);
+  if (gfx.tier) applyTier(gfx.tier); else applyFx(0);
   function setPixelRatio(pr) {
     dyn.pr = Math.round(pr * 100) / 100;
     renderer.setPixelRatio(dyn.pr);
@@ -703,7 +725,11 @@ async function boot() {
       truck.update(dt / steps, inp, events);
       carCollisions(dt / steps);
     }
-    for (const ev of events) if (ev.type === 'bump') { audio.bump(ev.strength); iso.shake = Math.min(1, ev.strength * 0.08); cargoDamage(ev.strength); }
+    for (const ev of events) if (ev.type === 'bump') {
+      const dir = Math.sign(truck.speed || 1), f = truck.forward;
+      particles.sparks(truck.pos.x + f.x * 1.9 * dir, 0.7, truck.pos.y + f.y * 1.9 * dir, ev.strength / 9);
+      audio.bump(ev.strength); iso.shake = Math.min(1, ev.strength * 0.08); cargoDamage(ev.strength);
+    }
     G.crashCd = Math.max(0, G.crashCd - dt);
     G.bumpCd = Math.max(0, G.bumpCd - dt);
     G.fullCd = Math.max(0, G.fullCd - dt);
@@ -720,6 +746,10 @@ async function boot() {
     post.grade.uniforms.flash.value = damp(post.grade.uniforms.flash.value, 0, 6, dt);
 
     if (playing) skids.update(truck);
+    if (gfx.fx) {
+      if (playing) particles.emitTruck(truck, dt, sites.some((s) => Math.hypot(s.x - truck.pos.x, s.z - truck.pos.y) < 7));
+      particles.update(dt);
+    }
     blob.position.x = truck.pos.x; blob.position.z = truck.pos.y;
     blob.rotation.z = truck.heading;
 
@@ -739,7 +769,7 @@ async function boot() {
       const look = lookTarget.set(truck.pos.x + truck.vel.x * 0.45, 0, truck.pos.y + truck.vel.y * 0.45);
       iso.follow(look, dt, G.state === 'countdown' ? 2.5 : 4);
       iso.setHeight(30 + Math.abs(truck.speed) * 0.45, dt, G.state === 'countdown' ? 2 : 1.5);
-      lights.setShadowSize(36);
+      lights.setShadowSize(39); // etwas Rand, weil die Schattenkamera dem LKW in Schritten folgt
     }
     // Cockpit-Ansicht nur während der Fahrt
     const pov = viewMode === 'pov' && (G.state === 'play' || G.state === 'countdown' || G.state === 'ending');
@@ -761,6 +791,13 @@ async function boot() {
     else dayP = 0.16 + Math.sin(t * 0.035) * 0.12;
     G.dayP = Math.max(0, Math.min(1, dayP));
     lights.setTimeOfDay(G.dayP);
+    if (gfx.fx) {
+      cityNight.value = lights.night;
+      nightLights.update(lights.night, truck, traffic.cars, dt);
+      if (pov) nightLights.brake.visible = false;
+      truck.ud.headMat.emissiveIntensity = 1.5 + lights.night * 2.5;
+      particles.light.copy(lights.sun.color).multiplyScalar(0.35).addScalar(0.45 - lights.night * 0.15);
+    }
     post.grade.uniforms.tint.value.copy(lights.tint);
     if (G.state === 'play' || G.state === 'countdown' || G.state === 'ending') {
       const mins = Math.round((6.5 + G.dayP * 12) * 60 / 5) * 5;
@@ -833,7 +870,11 @@ async function boot() {
 
     if (G.state === 'garage') {
       garage.update(dt, t);
-      renderer.render(garage.scene, garage.cam);
+      if (gfx.fx) {
+        post.setScene(garage.scene, garage.cam);
+        post.grade.uniforms.tint.value.set(1, 1, 1);
+        post.render(dt, t);
+      } else renderer.render(garage.scene, garage.cam);
     } else post.render(dt, t);
     input.endFrame();
 
@@ -859,6 +900,7 @@ async function boot() {
       // einmal komplett zeichnen: erfasst auch Schatten-Tiefen- und Postprocessing-Shader
       for (const cam of [iso.cam, cockpit.camera]) { post.setCamera(cam); post.render(0, 0); }
       await compile(garage.scene, garage.cam);
+      if (gfx.fx) { garage.show(skinIdx); post.setScene(garage.scene, garage.cam); post.render(0, 0); }
     } catch (e) { console.warn('Shader-Vorkompilierung fehlgeschlagen', e); }
     for (const o of hidden) o.visible = false;
     post.setCamera(iso.cam);
@@ -871,7 +913,7 @@ async function boot() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
 
-  if (DEBUG) window.__game = { audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, startRound, toTitle, renderer, PRODUCTS, hud, skids };
+  if (DEBUG) window.__game = { audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, lights, particles, nightLights, shadowCache, city, post, startRound, toTitle, renderer, PRODUCTS, hud, skids };
 }
 
 boot().catch((err) => {

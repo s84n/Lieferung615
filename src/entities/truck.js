@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { logoPanelTexture, truckRearTexture, SKINS } from '../world/textures.js';
 import { clamp, damp } from '../util.js';
 import { mergeByMaterial } from '../world/builder.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const RB = (w, h, d, r = 0.1, s = 3) => new RoundedBoxGeometry(w, h, d, s, r);
 const shadowed = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
@@ -116,6 +117,26 @@ export function buildTruckModel(skin = SKINS[0]) {
   return root;
 }
 
+// Silhouette, die nur dort erscheint, wo Häuser, Bäume usw. den LKW verdecken (umgekehrter Tiefentest).
+// Reihenfolge: Stadt (0) -> Silhouette (1) -> LKW (2). So überdeckt der LKW sie überall, wo man ihn sieht.
+// Schraffur statt Transparenz: überlappende Teile bleiben dadurch gleichmäßig.
+const silMat = new THREE.ShaderMaterial({
+  uniforms: { color: { value: new THREE.Color('#ffc21a') } },
+  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 color;
+    void main() {
+      if (mod(gl_FragCoord.x + gl_FragCoord.y, 6.0) > 3.2) discard;
+      gl_FragColor = vec4(color, 1.0);
+    }`,
+  depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false,
+});
+const silGeo = mergeGeometries([
+  new THREE.BoxGeometry(1.8, 2.0, 2.62).translate(0, 1.6, -0.62),
+  new THREE.BoxGeometry(1.7, 1.45, 1.2).translate(0, 1.25, 1.3),
+  new THREE.BoxGeometry(1.7, 0.6, 3.4).translate(0, 0.4, 0),
+]);
+let silhouetteOn = false;
+
 const FRONT = 1.15, REAR = -1.15, RADIUS = 0.92;
 
 // Getriebe: Höchstgeschwindigkeit und Zugkraft je Gang
@@ -129,6 +150,7 @@ export class Truck {
     this.map = map;
     this.mesh = buildTruckModel();
     this.ud = this.mesh.userData;
+    this.addSilhouette();
     this.reset(0, 0, 0);
   }
 
@@ -162,9 +184,19 @@ export class Truck {
     this.mesh = buildTruckModel(skin);
     this.ud = this.mesh.userData;
     this.mesh.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.addSilhouette();
     if (parent) { parent.remove(old); parent.add(this.mesh); }
     this.sync(0);
   }
+
+  addSilhouette() {
+    this.mesh.traverse((o) => { if (o.isMesh) o.renderOrder = 2; });
+    this.silhouette = new THREE.Mesh(silGeo, silMat);
+    this.silhouette.renderOrder = 1;
+    this.silhouette.visible = silhouetteOn;
+    this.ud.body.add(this.silhouette);
+  }
+  setSilhouette(on) { silhouetteOn = on; this.silhouette.visible = on; }
 
   get forward() { return new THREE.Vector2(Math.sin(this.heading), Math.cos(this.heading)); }
 
@@ -250,6 +282,7 @@ export class Truck {
     this.roll = damp(this.roll, clamp(-yaw * this.speed * 0.012, -0.12, 0.12), 6, dt);
     const shiftNod = shifting ? 0.045 : 0; // beim Schalten nickt der Aufbau nach vorne
     this.pitch = damp(this.pitch, clamp((shifting ? 0 : -accel * 0.035) + shiftNod + (throttle < 0 && this.speed > 1 ? 0.05 : 0), -0.06, 0.07), shifting ? 9 : 5, dt);
+    this.braking = (throttle < 0 || !!handbrake) && this.speed > 0.5;
     this.ud.tailMat.emissiveIntensity = throttle < 0 && this.speed > 0.5 ? 3.5 : 0.8;
     this.wheelSpin += (this.vel.dot(fwd) / 0.38) * dt;
     this.sync(dt);

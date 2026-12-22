@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { TILE, ROAD_W } from '../config.js';
 import { T, NODES, WORLD } from './map.js';
-import { StaticBuilder, Local, boxGeo, cylGeo, roundedBoxGeo } from './builder.js';
-import { logoPanelTexture, signTexture } from './textures.js';
+import { GLOW, StaticBuilder, Local, boxGeo, cylGeo, roundedBoxGeo } from './builder.js';
+import { asphaltTexture, logoPanelTexture, signTexture } from './textures.js';
 import { mulberry32, pick } from '../util.js';
 
 const SLAB = 0.25; // Gehweg-Höhe
@@ -17,11 +17,22 @@ const P = {
   curb: '#bdb7ab', asphalt: '#5a6069', line: '#f2f2ee',
 };
 
+// Abendlicht: gut 60 % der Fenster gehen an, jedes zu seiner Zeit. Zufall aus der Position, damit die
+// Zufallsfolge der Stadt (und damit ihr Aussehen) unverändert bleibt.
+const LAMP = '#fff3c4', SKYLIGHT = '#bcd7ea';
+GLOW.set(P.glass, (x, y, z) => {
+  const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+  const h = s - Math.floor(s);
+  return h < 0.38 ? 0 : 0.1 + (h - 0.38) * 1.4;
+});
+GLOW.set(LAMP, () => 2);
+GLOW.set(SKYLIGHT, () => 0.45);
+
 export function buildCity(map) {
   const rng = mulberry32(2024);
   const root = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.0 });
-  const dynamic = { cranes: [], fountains: [] };
+  const dynamic = { cranes: [], fountains: [], lamps: [] };
 
   // Boden
   const grass = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshStandardMaterial({ color: '#86bd5b', roughness: 1 }));
@@ -34,6 +45,9 @@ export function buildCity(map) {
   asphalt.rotation.x = -Math.PI / 2;
   asphalt.receiveShadow = true;
   root.add(asphalt);
+  // Variante mit Struktur (Körnung, Flicken, Risse) für die Stufen "Hoch"/"Mittel"
+  const plainAsphalt = asphalt.material;
+  const richAsphalt = new THREE.MeshStandardMaterial({ color: '#ffffff', map: asphaltTexture((size + 1) / 14), roughness: 0.92 });
 
   // Alles ohne Schattenwurf (Fahrbahnmarkierungen + flache Kleinteile aller Blöcke) sammelt flatAll;
   // es wird am Ende stadtweit in wenige Kacheln zusammengefasst (wenige Draw-Calls, Frustum-Culling greift)
@@ -99,7 +113,10 @@ export function buildCity(map) {
   // in 8 Tortenstücke rund um die Stadt, damit nur der sichtbare Teil des Umlands gezeichnet wird
   root.add(out.buildChunks(mat, 0, (x, z) => Math.floor((Math.atan2(z, x) + Math.PI) / (Math.PI / 4)) % 8));
 
-  return { root, dynamic, material: mat };
+  return {
+    root, dynamic, material: mat, extraMaterials: [richAsphalt],
+    setFx(on) { asphalt.material = on ? richAsphalt : plainAsphalt; },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +155,7 @@ function buildBlock(sb, map, b, rng, root, dynamic) {
   // Laternen an den Ecken
   for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     lamp(sb, bcx + sx * (bw / 2 - 0.3), bcz + sz * (bw / 2 - 0.3));
+    dynamic.lamps.push({ x: bcx + sx * (bw / 2 + 0.4), z: bcz + sz * (bw / 2 + 0.4) });
   }
 
   if (b.role === 'warehouse') return buildWarehouse(sb, map, b, bcx, bcz, rng, root);
@@ -179,7 +197,7 @@ function buildBlock(sb, map, b, rng, root, dynamic) {
 function lamp(sb, x, z) {
   sb.cyl(0.07, 2.6, '#4a525c', x, SLAB, z, 6);
   sb.box(0.5, 0.12, 0.22, '#4a525c', x, SLAB + 2.55, z);
-  sb.flat(() => sb.box(0.36, 0.06, 0.16, '#fff3c4', x, SLAB + 2.5, z));
+  sb.flat(() => sb.box(0.36, 0.06, 0.16, LAMP, x, SLAB + 2.5, z));
 }
 
 function tree(L, lx, lz, rng, s = 1) {
@@ -496,7 +514,7 @@ function buildWarehouse(sb, map, b, bcx, bcz, rng, root) {
   L.box(hw + 0.08, 0.7, hd + 0.08, '#b5002f', 0, SLAB + hh - 0.95, hz);
   L.box(hw + 0.08, 0.15, hd + 0.08, '#f5b800', 0, SLAB + hh - 1.1, hz);
   L.box(hw + 0.4, 0.35, hd + 0.4, '#8f969d', 0, SLAB + hh, hz);
-  for (let i = -2; i <= 2; i++) L.box(1.6, 0.25, 3.5, '#bcd7ea', i * 3, SLAB + hh + 0.3, hz);
+  for (let i = -2; i <= 2; i++) L.box(1.6, 0.25, 3.5, SKYLIGHT, i * 3, SLAB + hh + 0.3, hz);
   // Rolltore + Rampe (Rammpuffer an der Anlieferspur)
   L.box(hw - 1, 0.7, 1.4, '#a2a7ad', 0, SLAB, hz + hd / 2 + 0.7);
   for (const s of [-1, 1]) L.box(0.35, 0.5, 0.2, '#2b2f36', s * 0.9, SLAB + 0.2, hz + hd / 2 + 1.45);
