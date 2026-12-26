@@ -26,6 +26,8 @@ import { createGarage } from './render/garage.js';
 import { renderThumbnails, PRODUCTS } from './world/products.js';
 import { Truck, buildTruckModel } from './entities/truck.js';
 import { erzeugePhysik } from './physik/index.js';
+import { createCrashkurs } from './crashkurs/index.js';
+import { KURS } from './crashkurs/werte.js';
 import { Traffic } from './entities/traffic.js';
 import { Orders } from './game/orders.js';
 import { Hazards } from './game/hazards.js';
@@ -145,7 +147,7 @@ async function boot() {
 
   // ---------- Spielzustand ----------
   const G = {
-    state: 'title', time: 0, timeLeft: ROUND_TIME, score: 0, combo: 0, lastDeliver: -99,
+    state: 'title', modus: 'liefertour', time: 0, timeLeft: ROUND_TIME, score: 0, combo: 0, lastDeliver: -99,
     maxMult: 1, deliveries: 0, crashes: 0, navi: 0, boostTotal: 8, naviTotal: 12,
     countdown: 0, endTimer: 0, idle: 0, lastTick: 99, crashCd: 0, fullCd: 0,
     navTarget: null, navPath: null, navTimer: 0, savedId: null, bumpCd: 0,
@@ -297,6 +299,38 @@ async function boot() {
   hazards.reset(truck);
   const physik = await erzeugePhysik({ map, scene, truck, traffic, hazards, unfall: (car, impact) => autoUnfall(car, impact) });
 
+  // ---------- Crashkurs (zweite Strecke) ----------
+  const crash = createCrashkurs({ scene, truck, physik, hooks: {
+    treffer(n) { audio.bump(3 + Math.min(7, n)); const f = truck.forward; particles.sparks(truck.pos.x + f.x * 2, 0.8, truck.pos.y + f.y * 2, Math.min(1, n / 10)); },
+    klirren() { audio.crack(); },
+    punkte(p) { hud.float(new THREE.Vector3(truck.pos.x, 3.4, truck.pos.y), `+${p.toLocaleString('de-DE')}`, 'plus'); },
+    geraeumt(st, bonus) { hud.toast(`${st.icon} ${st.name} platt! +${bonus}`, 'gold', 1500); audio.deliver(2); },
+    turbo(sek) { truck.boost = Math.max(truck.boost, sek); G.boostTotal = sek; audio.powerup(); },
+    sprung(w, p) { hud.toast(`🚀 ${w.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m Sprung! +${p}`, 'gold', 1500); iso.shake = 0.3; audio.bump(9); },
+    zerlegt(o) { audio.crash(); particles.sparks(o.x, 0.8, o.z, 1); },
+    alles(b) { hud.toast(`🏁 Alles platt! Zeitbonus +${b}`, 'gold', 2600); },
+  } });
+  const istCrash = () => G.modus === 'crashkurs';
+  const stationenEl = document.getElementById('stationen'), abrissEl = document.getElementById('abriss');
+  stationenEl.innerHTML = [...crash.stand.values()].map((q) => `<div class="station"><span>${q.icon}</span><span>${q.name}</span><i></i><span>0 %</span></div>`).join('');
+  let crashHudT = 0;
+  function zeigeStationen(dt) {
+    crashHudT -= dt; if (crashHudT > 0) return; crashHudT = 0.15;
+    [...crash.stand.values()].forEach((q, i) => {
+      const el = stationenEl.children[i], p = q.gewicht ? Math.round(q.um / q.gewicht * 100) : 0, txt = `${p} %`;
+      if (el.lastElementChild.textContent !== txt) { el.lastElementChild.textContent = txt; el.children[2].style.width = txt.replace(' ', ''); }
+      el.classList.toggle('fertig', q.geraeumt);
+    });
+    abrissEl.textContent = `Abriss ${crash.abriss} %`;
+  }
+  function waehleModus(m) {
+    G.modus = m;
+    document.body.classList.toggle('crashkurs', istCrash());
+    document.querySelectorAll('.modus').forEach((el) => { const an = el.dataset.modus === m; el.classList.toggle('an', an); el.setAttribute('aria-selected', an); });
+    document.getElementById('board-title').textContent = istCrash() ? 'Bestenliste Crashkurs' : 'Bestenliste Liefertour';
+    renderBoard(document.getElementById('title-board'), loadScores(m));
+  }
+
   // ---------- Zustände ----------
   function toTitle() {
     G.state = 'title';
@@ -304,7 +338,8 @@ async function boot() {
     hud.show(false);
     hud.clearFloats();
     hud.clearMarkers();
-    renderBoard(document.getElementById('title-board'), loadScores());
+    crash.beende();
+    waehleModus(G.modus);
     document.getElementById('tour-id').textContent = `Event-Tour #${SEED} – alle fahren dieselbe Tour`;
     showScreen('title');
     audio.setMusic('title');
@@ -356,7 +391,7 @@ async function boot() {
     G.state = 'countdown';
     G.countdown = 3.2;
     G.lastCd = 4;
-    G.timeLeft = ROUND_TIME;
+    G.timeLeft = istCrash() ? KURS.zeit : ROUND_TIME;
     G.score = 0; G.combo = 0; G.lastDeliver = -99; G.maxMult = 1; G.deliveries = 0; G.crashes = 0;
     G.navi = 0; G.navPath = null; G.lastTick = 99;
     showScreen(null);
@@ -364,9 +399,11 @@ async function boot() {
     traffic.clear();
     skids.clear();
     traffic.rng = mulberry32(SEED ^ 0x2545f491);
-    traffic.spawnCars(12, truck.pos);
+    if (!istCrash()) traffic.spawnCars(12, truck.pos);
     orders.reset(SEED);
     hazards.reset(truck, SEED);
+    if (istCrash()) { crash.starte(); crashHudT = 0; iso.target.set(truck.pos.x, 0, truck.pos.y); lights.shadowDirty = true; }
+    else crash.beende();
     physik.neu();
     boss.reset(SEED);
     truck.chef = 0;
@@ -377,7 +414,7 @@ async function boot() {
     refreshHUD();
     hud.setScore(0);
     hud.setCombo(1);
-    hud.setTime(ROUND_TIME);
+    hud.setTime(G.timeLeft);
     hud.show(true);
     audio.setMusic('quiet');
   }
@@ -385,7 +422,7 @@ async function boot() {
   function endRound() {
     G.state = 'ending';
     G.endTimer = 2.2;
-    hud.toast('🏁 Feierabend!', 'gold', 2000);
+    if (!istCrash() || !crash.Z.zeitbonus) hud.toast(istCrash() ? '🏁 Abriss beendet!' : '🏁 Feierabend!', 'gold', 2000);
     audio.fanfare();
     audio.setMusic('quiet');
   }
@@ -395,6 +432,13 @@ async function boot() {
     hud.show(false);
     hud.clearMarkers();
     G.savedId = null;
+    if (istCrash()) {
+      const Z = crash.Z, p = crash.abriss;
+      showResults({ score: G.score, deliveries: 0, maxMult: 1, crashes: 0, urgent: 0, docks: 0, title: crash.rang(p), kopf: p >= 75 ? 'Alles platt! 💥' : 'Schluss für heute! 🚧',
+        crash: { abriss: `${p} %`, teile: Z.teileUm, serie: Z.besteSerie, sprung: Z.weit ? `${Z.weit.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m` : '–', zeitbonus: Z.zeitbonus } }, rankFor(G.score, G.modus));
+      audio.setMusic('title');
+      return;
+    }
     const stats = { score: G.score, deliveries: G.deliveries, maxMult: G.maxMult, crashes: G.crashes, urgent: G.urgentDone, docks: G.docks, title: rankTitle(G.score) };
     showResults(stats, rankFor(G.score));
     audio.setMusic('title');
@@ -403,7 +447,7 @@ async function boot() {
   function saveResult() {
     const entry = submitEntry();
     if (!entry) { audio.key(); return; }
-    const { list, id } = saveScore({ name: entry.name, company: entry.company, score: G.score, deliveries: G.deliveries, title: rankTitle(G.score)[1], seed: SEED, date: new Date().toISOString() });
+    const { list, id } = saveScore({ name: entry.name, company: entry.company, score: G.score, deliveries: G.deliveries, title: istCrash() ? crash.rang(crash.abriss)[1] : rankTitle(G.score)[1], seed: SEED, date: new Date().toISOString() }, G.modus);
     G.savedId = id;
     G.resultIdle = 0;
     showResultBoard(list, id);
@@ -427,6 +471,7 @@ async function boot() {
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') chooseSkin(-1);
       if (e.code === 'ArrowRight' || e.code === 'KeyD') chooseSkin(1);
     }
+    if (G.state === 'title' && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS'].includes(e.code)) { waehleModus(istCrash() ? 'liefertour' : 'crashkurs'); audio.key(); }
     if (e.code === 'KeyH' && G.state === 'play') audio.horn();
     if (!inField && e.code === 'KeyC' && (G.state === 'play' || G.state === 'countdown')) toggleView();
     if (e.code === 'Escape' && (G.state === 'play' || G.state === 'countdown' || G.state === 'tutorial' || G.state === 'garage')) toTitle();
@@ -455,6 +500,11 @@ async function boot() {
     const act = el.dataset.act;
     if (act === 'confirm') { if (G.state === 'title') mobileFullscreen(); confirmAction(); }
     else if (G.state === 'garage') chooseSkin(act === 'next' ? 1 : -1);
+  }));
+  document.querySelectorAll('.modus').forEach((el) => el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (G.state !== 'title') return;
+    waehleModus(el.dataset.modus); mobileFullscreen(); confirmAction();
   }));
   // Titel und Tutorial: Tippen irgendwo genügt
   document.getElementById('screen-title').addEventListener('click', () => {
@@ -693,6 +743,11 @@ async function boot() {
       particles.sparks(truck.pos.x + f.x * 1.9 * dir, 0.7, truck.pos.y + f.y * 1.9 * dir, ev.strength / 9);
       audio.bump(ev.strength); iso.shake = Math.min(1, ev.strength * 0.08); cargoDamage(ev.strength);
     }
+    if (crash.aktiv) {
+      const vorbei = crash.schritt(dt, playing, G.timeLeft, inp ? inp.throttle ?? (inp.up ? 1 : 0) - (inp.down ? 1 : 0) : 0);
+      if (playing) { G.score = Math.round(crash.Z.punkte); if (vorbei) endRound(); }
+      zeigeStationen(dt);
+    }
     G.crashCd = Math.max(0, G.crashCd - dt);
     G.bumpCd = Math.max(0, G.bumpCd - dt);
     G.fullCd = Math.max(0, G.fullCd - dt);
@@ -700,8 +755,8 @@ async function boot() {
 
     traffic.update(dt, truck);
     traffic.updatePeds(dt, t);
-    hazards.update(dt, t, truck, playing);
-    if (playing) orders.update(dt, t, truck);
+    hazards.update(dt, t, truck, playing && !crash.aktiv);
+    if (playing && !crash.aktiv) orders.update(dt, t, truck);
     else orders.update(0, t, FAR_AWAY);
 
     for (const c of city.dynamic.cranes) c.jib.rotation.y = Math.sin(t * c.speed + c.phase) * 1.4;
@@ -719,7 +774,7 @@ async function boot() {
     // Kamera
     if (G.state === 'title' || G.state === 'tutorial' || G.state === 'results' || G.state === 'garage') {
       iso.orbit += dt * 0.06;
-      iso.follow(ORIGIN, dt, 0.8);
+      if (G.state === 'results' && crash.aktiv) iso.follow(truck.mesh.position, dt, 0.8); else iso.follow(ORIGIN, dt, 0.8);
       iso.setHeight(G.state === 'title' ? 76 : 60, dt, 1.5);
       lights.setShadowSize(70);
       G.idle += dt;
@@ -752,6 +807,7 @@ async function boot() {
     if (G.state === 'play' || G.state === 'countdown') dayP = 1 - G.timeLeft / ROUND_TIME;
     else if (G.state === 'ending' || G.state === 'results') dayP = Math.min(1, (G.dayP ?? 1) + dt * 0.05);
     else dayP = 0.16 + Math.sin(t * 0.035) * 0.12;
+    if (crash.aktiv) dayP = 0.4; // auf dem Testgelände ist immer heller Vormittag
     G.dayP = Math.max(0, Math.min(1, dayP));
     lights.setTimeOfDay(G.dayP);
     if (gfx.fx) {
@@ -773,7 +829,7 @@ async function boot() {
       const f = truck.forward;
       lights.follow(lookTarget.set(truck.pos.x + f.x * 24, 0, truck.pos.y + f.y * 24));
     } else lights.follow(iso.target);
-    boss.update(dt, ROUND_TIME - G.timeLeft, G.state === 'play', clockEl.textContent.replace(' Uhr', ''));
+    boss.update(dt, ROUND_TIME - G.timeLeft, G.state === 'play' && !crash.aktiv, clockEl.textContent.replace(' Uhr', ''));
 
     // Zustandslogik
     if (G.state === 'countdown') {
@@ -797,8 +853,8 @@ async function boot() {
       const sec = Math.ceil(G.timeLeft);
       if (sec <= 10 && sec !== G.lastTick && sec > 0) { G.lastTick = sec; audio.tick(); }
       if (G.time - G.lastDeliver > COMBO_WINDOW && G.combo > 0) G.combo = 0;
-      updateNav(dt);
-      if (G.timeLeft <= 0) { G.timeLeft = 0; endRound(); }
+      if (!crash.aktiv) updateNav(dt);
+      if (G.state === 'play' && G.timeLeft <= 0) { G.timeLeft = 0; endRound(); }
     } else if (G.state === 'ending') {
       G.endTimer -= dt;
       truck.speed *= 0.97;
@@ -812,7 +868,7 @@ async function boot() {
     if (G.state === 'play' || G.state === 'countdown' || G.state === 'ending') {
       hud.updateOrderTimers(orders.active || [], orders.now);
       hud.setScore(G.score);
-      hud.setCombo(MULTS[G.combo]);
+      hud.setCombo(crash.aktiv ? crash.Z.mult : MULTS[G.combo]);
       hud.setTime(G.timeLeft);
       hud.setSpeed(truck.vel.length(), G.gear ?? 'N', truck.rpm);
       const pus = [];
@@ -822,12 +878,12 @@ async function boot() {
       hud.setPowerups(pus);
       if (G.navi <= 0 && navDots.count) { navDots.count = 0; G.navPath = null; }
       navDots.material.emissiveIntensity = 1.0 + Math.sin(t * 6) * 0.35;
-      const tgt = playing ? G.navTarget : null;
-      hud.updateMarkers(playing || G.state === 'countdown' ? orders.targets() : [], activeCam, truck, tgt);
+      const tgt = playing && !crash.aktiv ? G.navTarget : null;
+      hud.updateMarkers(!crash.aktiv && (playing || G.state === 'countdown') ? orders.targets() : [], activeCam, truck, tgt);
       const waiting = (orders.active || []).filter((o) => o.state === 'waiting').map((o) => o.customer);
       // Minimap mit 30 Hz zeichnen reicht völlig
       miniAcc += rawDt;
-      if (miniAcc >= 1 / 30) { miniAcc = 0; hud.drawMinimap(truck, orders.targets(), waiting, traffic.cars, hazards.powerups, map.blocked, G.navPath, t); }
+      if (miniAcc >= 1 / 30 && !crash.aktiv) { miniAcc = 0; hud.drawMinimap(truck, orders.targets(), waiting, traffic.cars, hazards.powerups, map.blocked, G.navPath, t); }
     }
     hud.updateFloats(dt, activeCam);
 
@@ -876,7 +932,7 @@ async function boot() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
 
-  if (DEBUG) window.__game = { physik, audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, lights, particles, nightLights, shadowCache, city, post, startRound, toTitle, renderer, PRODUCTS, hud, skids };
+  if (DEBUG) window.__game = { crash, waehleModus, physik, audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, lights, particles, nightLights, shadowCache, city, post, startRound, toTitle, renderer, PRODUCTS, hud, skids };
 }
 
 boot().catch((err) => {

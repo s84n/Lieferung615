@@ -28,6 +28,7 @@ export function erzeugeFahrzeug(R, welt) {
   const keinLkw = (c) => c.handle !== form.handle;
   return {
     koerper: k, form, regler: v,
+    radGruppen: undefined, // Kollisionsgruppen, die die Räder als Boden sehen (undefined = alles)
     setze(x, z, richtung) {
       k.setTranslation({ x, y: 0.02, z }, true);
       k.setRotation({ x: 0, y: Math.sin(richtung / 2), z: 0, w: Math.cos(richtung / 2) }, true);
@@ -50,7 +51,7 @@ export function erzeugeFahrzeug(R, welt) {
         const quer = Math.max(-26, Math.min(26, w.y * vf)) * m * W.wanken * dt, laengs = -a * m * W.nicken * dt;
         k.applyTorqueImpulse({ x: fx * quer + fz * laengs, y: 0, z: fz * quer - fx * laengs }, true);
       }
-      v.updateVehicle(dt, undefined, undefined, keinLkw);
+      v.updateVehicle(dt, undefined, this.radGruppen, keinLkw);
     },
     get bodenkontakt() { let n = 0; for (let i = 0; i < 4; i++) if (v.wheelIsInContact(i)) n++; return n; },
   };

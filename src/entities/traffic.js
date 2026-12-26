@@ -14,7 +14,7 @@ const HALF = ROAD_W / 2;
 // Autos werden per InstancedMesh gezeichnet: wenige Draw-Calls für den ganzen Verkehr
 // (vorher ~13 Meshes je Auto, dazu der Schattendurchgang).
 const MAX_CARS = 32;
-const carGeo = (() => {
+export const carGeo = (() => {
   const body = new RoundedBoxGeometry(1.25, 0.55, 2.3, 2, 0.18).translate(0, 0.5, 0);
   const cabin = new RoundedBoxGeometry(1.05, 0.45, 1.2, 2, 0.15);
   const part = (g, sx, sy, sz, x, y, z) => g.clone().scale(sx, sy, sz).translate(x, y, z);

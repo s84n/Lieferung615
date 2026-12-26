@@ -196,7 +196,7 @@ export function createCockpit(scene) {
       screenMat.map = phoneTex; screenMat.color.set('#ffffff'); screenMat.needsUpdate = true;
     },
     update(truck, dt, shake = 0) {
-      root.position.set(truck.pos.x, 0, truck.pos.y);
+      root.position.set(truck.pos.x, truck.mesh.position.y, truck.pos.y);
       root.rotation.y = truck.heading;
       body.rotation.x = truck.pitch;
       body.rotation.z = truck.roll;

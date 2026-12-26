@@ -35,6 +35,7 @@
         <div id="combo" class="combo"></div>
       </div>
       <div id="orders" class="orders"></div>
+      <div id="stationen" class="stationen m-crash"></div>
     </div>
     <button id="view-btn" class="view-btn" type="button" title="Ansicht wechseln (Taste C)">
       <svg viewBox="0 0 24 24" class="vb-ico"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 2.2a5.8 5.8 0 0 1 5.6 4.3h-3.3a2.5 2.5 0 0 0-4.6 0H6.4A5.8 5.8 0 0 1 12 6.2zM6.4 13.5h3.1l1.4 4.2a5.8 5.8 0 0 1-4.5-4.2zm6.7 4.2 1.4-4.2h3.1a5.8 5.8 0 0 1-4.5 4.2zM12 13.2a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4z"/></svg>
@@ -42,9 +43,10 @@
     </button>
     <div id="phone" class="phone"></div>
     <div class="hud-timer panel" id="timer-panel">
-      <div class="label">Feierabend in</div>
+      <div class="label"><span class="m-liefer">Feierabend in</span><span class="m-crash">Restzeit</span></div>
       <div id="timer">3:00</div>
       <div id="clock">06:30 Uhr</div>
+      <div id="abriss" class="m-crash">Abriss 0 %</div>
     </div>
     <div class="hud-tr">
       <div class="minimap-wrap"><canvas id="minimap" width="440" height="440"></canvas></div>
@@ -72,15 +74,19 @@
       <div id="game-version" class="game-version"></div>
       <p class="tagline">Das Liefer-Arcade für echte Profis aus Sanitär, Heizung &amp; Klima</p>
       <div class="mobile-badge"><span>📱</span>Jetzt auch am Smartphone!</div>
-      <div class="press" data-act="confirm"><span class="k-only">ENTER drücken zum Starten</span><span class="t-only">Tippen zum Starten</span></div>
+      <div class="modi" role="listbox" aria-label="Strecke wählen">
+        <div class="modus" data-modus="liefertour" role="option"><span class="m-ico">🚚</span><div><b>Liefertour</b><small>3 Minuten · Ware ausliefern</small></div></div>
+        <div class="modus neu" data-modus="crashkurs" role="option"><span class="m-ico">💥</span><div><b>Crashkurs</b><small>90 Sekunden · Alles umfahren!</small></div></div>
+      </div>
+      <div class="press" data-act="confirm"><span class="k-only">ENTER = Start</span><span class="t-only">Strecke antippen zum Starten</span></div>
       <div id="tour-id" class="tour-id"></div>
     </div>
     <div class="title-right panel board big">
-      <h2>🏆 Bestenliste <small>Top 10</small></h2>
+      <h2>🏆 <span id="board-title">Bestenliste</span> <small>Top 10</small></h2>
       <div class="board-head"><span>#</span><span>Nickname</span><span>Handwerksbetrieb</span><span>Punkte</span></div>
       <ol id="title-board" class="board-list"></ol>
     </div>
-    <div class="footer-hint k-only">O = Einstellungen · M = Ton an/aus · F = Vollbild</div>
+    <div class="footer-hint k-only">↑ ↓ = Strecke wählen · O = Einstellungen · M = Ton an/aus · F = Vollbild</div>
   </section>
 
   <!-- Fahrzeugwahl -->
@@ -98,7 +104,18 @@
 
   <!-- Tutorial -->
   <section id="screen-tutorial" class="screen hidden">
-    <div class="panel tutorial">
+    <div class="panel tutorial m-crash">
+      <h2>💥 Crashkurs</h2>
+      <p class="crash-intro">„Heute ausnahmsweise erlaubt: <b>alles umfahren!</b> Das alte Testgelände wird abgerissen. Richte in 90 Sekunden so viel Chaos an wie möglich.“ <i>– Dieter</i></p>
+      <div class="tut-grid">
+        <div class="tut-card"><div class="pu-row"><span>📦</span><span>🧱</span></div><p><b>Umwerfen bringt Punkte.</b> Kisten, Rohre, Mauern, Badewannen, alte Autos: Jedes Teil zählt.</p></div>
+        <div class="tut-card"><div class="pu-row"><span>🔥</span></div><p><b>Serie:</b> Triff weiter, ohne lange Pause. Dann steigt der Multiplikator bis <b>×3</b>.</p></div>
+        <div class="tut-card"><div class="pu-row"><span>☕</span><span>🚀</span></div><p><b>Gelbe Pfeile</b> geben Turbo. Mit Schwung über die <b>Schanze</b>: Weite Sprünge bringen Extrapunkte.</p></div>
+        <div class="tut-card"><div class="pu-row"><span>🗼</span></div><p><b>Umdrehen lohnt sich:</b> Räum ab, was noch steht. Ist alles platt, endet die Runde, und die Restzeit wird zum Bonus.</p></div>
+      </div>
+      <div class="press" data-act="confirm"><span class="k-only">ENTER = Vollgas!</span><span class="t-only">Tippen = Vollgas!</span></div>
+    </div>
+    <div class="panel tutorial m-liefer">
       <h2>So geht's</h2>
       <div class="tut-grid">
         <div class="tut-card t-only">
@@ -140,10 +157,18 @@
   <!-- Ergebnis -->
   <section id="screen-results" class="screen hidden">
     <div class="panel results">
-      <h2>Feierabend! 🍺</h2>
+      <h2 id="res-kopf">Feierabend! 🍺</h2>
       <div class="final-score"><span id="res-score">0</span><small>Punkte</small></div>
       <div id="res-title" class="rank-title"></div>
-      <div class="stats six">
+      <div class="stats six m-crash">
+        <div><b id="res-abriss">0 %</b><span>Abrissgrad</span></div>
+        <div><b id="res-teile">0</b><span>Teile</span></div>
+        <div><b id="res-serie">0</b><span>beste Serie</span></div>
+        <div><b id="res-sprung">–</b><span>Sprung</span></div>
+        <div><b id="res-zeitbonus">0</b><span>Zeitbonus</span></div>
+        <div><b id="res-platz">–</b><span>Platz</span></div>
+      </div>
+      <div class="stats six m-liefer">
         <div><b id="res-deliveries">0</b><span>Lieferungen</span></div>
         <div><b id="res-urgent">0</b><span>Notfälle</span></div>
         <div><b id="res-docks">0</b><span>Angedockt</span></div>

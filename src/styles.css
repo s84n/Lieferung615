@@ -564,3 +564,30 @@ body.touch .hud-bl { bottom: auto; top: 118px; }
   .hud-tl, .hud-bl, .hud-br, .hud-timer { zoom: 0.56; }
   .hud-tr, .view-btn { zoom: 0.62; }
 }
+
+/* ---------- Streckenwahl und Crashkurs ---------- */
+body.crashkurs .m-liefer, body:not(.crashkurs) .m-crash { display: none !important; }
+.modi { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+.modus {
+  display: flex; align-items: center; gap: 14px; padding: 11px 16px; border-radius: 16px; cursor: pointer; position: relative;
+  background: rgba(20, 14, 12, 0.55); color: #fff; border: 3px solid rgba(255,255,255,0.25); transition: transform .15s, background .15s, border-color .15s;
+}
+.modus .m-ico { font-size: 32px; line-height: 1; }
+.modus b { display: block; font-size: 23px; font-weight: 900; font-style: italic; line-height: 1.1; }
+.modus small { font-size: 13.5px; font-weight: 700; opacity: 0.85; }
+.modus.an { background: #fff; color: var(--ink); border-color: var(--gold); transform: translateX(8px); box-shadow: var(--shadow); }
+.modus.an b { color: var(--red); }
+.modus.neu::after { content: 'NEU'; position: absolute; right: 12px; top: -11px; padding: 2px 10px; border-radius: 999px; background: var(--gold); color: var(--ink); font-size: 12px; font-weight: 900; }
+.stationen { display: flex; flex-direction: column; gap: 6px; }
+.station { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 12px; background: var(--panel); font-weight: 800; font-size: 15px; overflow: hidden; }
+.station i { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--gold); transition: width .2s; }
+.station span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.station.fertig i { background: var(--green); }
+#abriss { font-size: 15px; font-weight: 900; margin-top: 2px; }
+body.crashkurs #clock, body.crashkurs .orders, body.crashkurs .hud-bl, body.crashkurs .hud-tr, body.crashkurs #nav-arrow, body.crashkurs #tour-id { display: none; }
+body.touch .stationen { display: none; }
+.crash-intro { margin: -6px auto 18px; max-width: 760px; font-size: 19px; line-height: 1.4; font-weight: 600; }
+@media (max-height: 900px) { .modi { margin-top: 14px; gap: 8px; } .modus { padding: 8px 14px; } .modus b { font-size: 20px; } #screen-title .press { margin-top: 16px; } }
+@media (max-height: 800px) and (min-height: 501px) { #screen-title .title-logo { width: min(240px, 20vw); } #screen-title .game-title { margin-top: 14px; font-size: clamp(44px, 5.4vw, 84px); } #screen-title .game-edition { margin-top: 10px; } #screen-title .tagline { display: none; } #screen-title .press { font-size: 18px; padding: 10px 24px; } }
+@media (max-height: 500px) { .modi { margin-top: 6px; gap: 6px; } .modus { padding: 4px 10px; gap: 8px; border-width: 2px; border-radius: 10px; } .modus .m-ico { font-size: 20px; } .modus b { font-size: 15px; } .modus small { font-size: 10px; } #screen-title .press, #screen-title .mobile-badge, #screen-title .tour-id { display: none !important; } }
+body.crashkurs .combo { top: 5px; right: 8px; font-size: 14px; padding: 2px 8px; }

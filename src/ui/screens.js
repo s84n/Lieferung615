@@ -29,6 +29,9 @@ export function renderBoard(el, list, highlightId = null, count = 10) {
 }
 
 export function showResults(stats, rank) {
+  $('res-kopf').textContent = stats.kopf ?? 'Feierabend! 🍺';
+  for (const [id, v] of Object.entries(stats.crash ?? {})) $(`res-${id}`).textContent = v;
+  $('res-platz').textContent = rank;
   $('res-score').textContent = stats.score.toLocaleString('de-DE');
   $('res-deliveries').textContent = stats.deliveries;
   $('res-combo').textContent = `×${stats.maxMult.toLocaleString('de-DE')}`;

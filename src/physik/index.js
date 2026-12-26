@@ -273,7 +273,7 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
     const quer = Math.abs(v.x * Math.cos(h) - v.z * Math.sin(h) - T.yawRate * LKW.radstand / 2);
     T.drift = quer;
     T.handbrake = hand;
-    T.skid = (hand && Math.abs(T.speed) > 1.5) || quer > 1.6 || (gas < 0 && T.speed > 9) ? Math.min(1, 0.35 + Math.abs(T.speed) / 15 + quer * 0.12) : 0;
+    T.skid = (hand && Math.abs(T.speed) > 1.5) || (quer > 1.6 && lkw.bodenkontakt > 1) || (gas < 0 && T.speed > 9) ? Math.min(1, 0.35 + Math.abs(T.speed) / 15 + quer * 0.12) : 0;
     T.braking = (gas < 0 || hand) && T.speed > 0.5;
     T.ud.tailMat.emissiveIntensity = gas < 0 && T.speed > 0.5 ? 3.5 : 0.8;
     T.wheelSpin += T.speed / LKW.radius * dt;
@@ -283,7 +283,7 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
 
   const m4 = new THREE.Matrix4(), eins = new THREE.Vector3(1, 1, 1);
   const api = {
-    welt, lkw, autos, lose, V,
+    R, welt, takt, lkw, autos, lose, V,
     /** Nach jedem Neustart: LKW an seinen Startplatz, Kegel und Kartons aufstellen */
     neu() {
       lkw.setze(truck.pos.x, truck.pos.y, truck.heading);
