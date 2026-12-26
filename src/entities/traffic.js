@@ -10,8 +10,6 @@ import { blobTexture } from '../world/textures.js';
 const CAR_COLORS = ['#3d7dd8', '#f2f2f2', '#2b2f36', '#e8b931', '#57a65b', '#9b59b6', '#e2682b', '#7fb8d6', '#c0c6cc'];
 const LANE = ROAD_W * 0.25;
 const HALF = ROAD_W / 2;
-const PUSH_MAX = 2.3;     // so weit lässt sich ein Auto vom LKW aus seiner Spur drängen
-const PUSH_RETURN = 0.9;  // Rückkehr in die Spur (1/s), wenn nicht mehr gedrängt wird
 
 // Autos werden per InstancedMesh gezeichnet: wenige Draw-Calls für den ganzen Verkehr
 // (vorher ~13 Meshes je Auto, dazu der Schattendurchgang).
@@ -116,8 +114,8 @@ export class Traffic {
     const next = (im) => { const n = cnt.get(im) || 0; cnt.set(im, n + 1); return n; };
     for (const car of this.cars) {
       _q.setFromAxisAngle(_up, car.heading ?? 0);
-      _p.set(car.pos.x, car.hop, car.pos.z);
-      if (car.frei) { _q.copy(car.frei.q); _p.y = car.frei.y; } // vom Physik-Versuch bewegt
+      _p.set(car.pos.x, 0, car.pos.z);
+      if (car.frei) { _q.copy(car.frei.q); _p.y = car.frei.y; } // nach einem Unfall von der Physik bewegt
       _m.compose(_p, _q, _one);
       const set = car.ghost > 0 ? this.sets.ghost : this.sets.solid;
       const kind = set[car.type];
@@ -172,7 +170,7 @@ export class Traffic {
     // eigener Zufall je Auto: Abbiege-Entscheidungen hängen nicht davon ab, wie andere Autos
     // (vom Spieler beeinflusst) gerade fahren -> der Verkehr bleibt für alle Spieler ähnlicher
     const rng = mulberry32(Math.floor(this.rng() * 0x7fffffff) ^ id);
-    return { type, color, rng, pos: { x: 0, z: 0 }, base: { x: 0, z: 0 }, off: { x: 0, z: 0 }, pushed: 0, dir: { x: 0, z: 1 }, speed: 0, maxSpeed: 5.5 + this.rng() * 2, wait: 0, ghost: 0, blocker: null, truckBlock: false, id, hop: 0, hopV: 0, stunned: 0 };
+    return { type, color, rng, pos: { x: 0, z: 0 }, base: { x: 0, z: 0 }, dir: { x: 0, z: 1 }, speed: 0, maxSpeed: 5.5 + this.rng() * 2, wait: 0, ghost: 0, blocker: null, truckBlock: false, id };
   }
 
   edgeOpen(i, j, i2, j2) {
@@ -220,7 +218,7 @@ export class Traffic {
     car.t = 0;
   }
 
-  // Position auf der Fahrspur (base) + Versatz durchs Wegdrängen (off)
+  // Position auf der Fahrspur
   place(car) {
     const p = car.base;
     if (car.phase === 'seg') {
@@ -234,32 +232,8 @@ export class Traffic {
       const dx = p.x - px, dz = p.z - pz;
       if (dx * dx + dz * dz > 1e-6) car.heading = Math.atan2(dx, dz);
     }
-    car.pos.x = p.x + car.off.x;
-    car.pos.z = p.z + car.off.z;
-  }
-
-  // Der LKW drängt ein Auto weg. Liefert den Teil der Überlappung zurück, den das Auto nicht
-  // mehr aufnehmen kann (dann muss der LKW nachgeben).
-  shove(car, nx, nz, amount) {
-    // Schub nach vorne (LKW drängelt von hinten): das Auto rückt auf seiner Spur vor
-    const fx = Math.sin(car.heading ?? 0), fz = Math.cos(car.heading ?? 0);
-    const along = (nx * fx + nz * fz) * amount;
-    if (along > 0 && car.t < 0.98) {
-      car.t = Math.min(0.98, car.t + along / Math.max(car.len, 0.1));
-      nx -= fx * along / amount; nz -= fz * along / amount;
-      this.place(car);
-    }
-    const o = car.off;
-    o.x += nx * amount; o.z += nz * amount;
-    const len = Math.hypot(o.x, o.z);
-    let rest = 0;
-    if (len > PUSH_MAX) {
-      rest = len - PUSH_MAX;
-      o.x *= PUSH_MAX / len; o.z *= PUSH_MAX / len;
-    }
-    car.pushed = 0.6;
-    car.pos.x = car.base.x + o.x; car.pos.z = car.base.z + o.z;
-    return rest;
+    car.pos.x = p.x;
+    car.pos.z = p.z;
   }
 
   // Segment, auf dem ein Auto gerade ist bzw. als nächstes sein wird
@@ -319,26 +293,12 @@ export class Traffic {
         if (car.ghost === 0 && this.overlapping(car, truck)) car.ghost = 0.2;
       }
       const stop = !!car.blocker || car.truckBlock;
-      const target = stop || car.stunned > 0 ? 0 : car.maxSpeed * (car.phase === 'turn' ? 0.6 : 1);
+      const target = stop ? 0 : car.maxSpeed * (car.phase === 'turn' ? 0.6 : 1);
       car.speed += Math.sign(target - car.speed) * Math.min(Math.abs(target - car.speed), (stop ? 25 : 6) * dt);
-      car.stunned = Math.max(0, car.stunned - dt);
-      // nach dem Wegdrängen langsam in die eigene Spur zurück
-      car.pushed = Math.max(0, car.pushed - dt);
-      if (car.pushed <= 0 && (car.off.x || car.off.z)) {
-        const k = Math.exp(-PUSH_RETURN * dt);
-        car.off.x *= k; car.off.z *= k;
-        if (Math.abs(car.off.x) + Math.abs(car.off.z) < 0.01) car.off.x = car.off.z = 0;
-      }
       car.t += (car.speed * dt) / Math.max(car.len, 0.1);
       if (car.t >= 1) {
         if (car.phase === 'seg') this.startTurn(car);
         else this.startSegment(car, car.turn.node.i, car.turn.node.j, car.turn.d2);
-      }
-      // Hüpfer nach Crash
-      if (car.hop > 0 || car.hopV > 0) {
-        car.hopV -= 25 * dt;
-        car.hop = Math.max(0, car.hop + car.hopV * dt);
-        if (car.hop === 0) car.hopV = 0;
       }
       this.place(car);
     }

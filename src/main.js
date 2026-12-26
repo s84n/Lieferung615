@@ -8,7 +8,7 @@ import '@fontsource/exo-2/latin-800-italic.css';
 import '@fontsource/exo-2/latin-900-italic.css';
 import './styles.css';
 import * as THREE from 'three';
-import { ROUND_TIME, TILE, DEBUG, PHYSIK, QUALITY, FPS_CAP, VERSION, MOBILE } from './config.js';
+import { ROUND_TIME, TILE, DEBUG, QUALITY, FPS_CAP, VERSION, MOBILE } from './config.js';
 import { loadImage, damp, mulberry32 } from './util.js';
 import { createRenderer, IsoCamera, createLights } from './render/renderer.js';
 import { createPost } from './render/post.js';
@@ -25,6 +25,7 @@ import { Particles, NightLights } from './render/effects.js';
 import { createGarage } from './render/garage.js';
 import { renderThumbnails, PRODUCTS } from './world/products.js';
 import { Truck, buildTruckModel } from './entities/truck.js';
+import { erzeugePhysik } from './physik/index.js';
 import { Traffic } from './entities/traffic.js';
 import { Orders } from './game/orders.js';
 import { Hazards } from './game/hazards.js';
@@ -294,8 +295,7 @@ async function boot() {
   parkTruck();
   orders.reset();
   hazards.reset(truck);
-  // Versuch mit echter Physik: wird nur mit ?physik=1 geladen
-  const physik = PHYSIK ? await (await import('./physik/index.js')).erzeugePhysik({ map, scene, truck, traffic, hazards, unfall: (car, impact) => autoUnfall(car, impact) }) : null;
+  const physik = await erzeugePhysik({ map, scene, truck, traffic, hazards, unfall: (car, impact) => autoUnfall(car, impact) });
 
   // ---------- Zustände ----------
   function toTitle() {
@@ -313,7 +313,7 @@ async function boot() {
     skids.clear();
     orders.reset();
     hazards.reset(truck);
-    physik?.neu();
+    physik.neu();
     boss.reset();
     audio.setCallDuck(false);
     refreshHUD();
@@ -367,7 +367,7 @@ async function boot() {
     traffic.spawnCars(12, truck.pos);
     orders.reset(SEED);
     hazards.reset(truck, SEED);
-    physik?.neu();
+    physik.neu();
     boss.reset(SEED);
     truck.chef = 0;
     G.urgentDone = 0; G.docks = 0; G.damaged = 0;
@@ -533,9 +533,8 @@ async function boot() {
     refreshHUD();
   }
 
-  // LKW gegen Autos: Der LKW ist schwerer und drängt Autos weich aus der Spur (bzw. schiebt sie
-  // auf ihrer Spur vor). Nur echtes Rammen (hohe Annäherungsgeschwindigkeit) kostet Punkte.
-  const CRASH_IMPACT = 6;   // Annäherungstempo, ab dem ein Kontakt als Rempler zählt (vorher ~3,5 inkl. Tempo-Anteil)
+  // Nur echtes Rammen (hohe Annäherungsgeschwindigkeit) kostet Punkte
+  const CRASH_IMPACT = 6;
   // Folgen eines Kontakts mit einem Auto: Strafe, Geräusch, Funken
   function autoUnfall(car, impact) {
     if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') {
@@ -545,7 +544,6 @@ async function boot() {
       G.score = Math.max(0, G.score - 25);
       G.combo = 0;
       truck.stun = 0.35;
-      car.hopV = 6; car.stunned = 1.5;
       iso.shake = 1;
       audio.crash();
       cargoDamage(impact + 2);
@@ -556,44 +554,6 @@ async function boot() {
       G.bumpCd = 0.5;
       audio.bump(impact);
       iso.shake = Math.max(iso.shake, 0.25);
-      car.stunned = Math.max(car.stunned, 0.6);
-    }
-  }
-
-  function carCollisions(dt) {
-    const circles = truck.circles();
-    const f = truck.forward;
-    for (const car of traffic.cars) {
-      if (car.ghost > 0) continue; // Geist-Autos (Stau-Auflösung) sind durchfahrbar
-      for (const c of circles) {
-        const dx = c.x - car.pos.x, dz = c.z - car.pos.z;
-        const d = Math.hypot(dx, dz);
-        const R = c.r + 0.95;
-        if (d < R && d > 1e-4) {
-          const nx = dx / d, nz = dz / d; // vom Auto zum LKW
-          const overlap = R - d;
-          const vn = truck.vel.x * nx + truck.vel.y * nz; // < 0: LKW fährt auf das Auto zu
-          // Rempler nach Relativtempo: Auffahren auf ein fahrendes Auto ist harmloser als frontal
-          const ch = car.heading ?? 0;
-          const cvn = (Math.sin(ch) * nx + Math.cos(ch) * nz) * car.speed;
-          const impact = Math.max(0, cvn - vn);
-          // 85 % der Überlappung nimmt das Auto auf; was es nicht mehr kann (Anschlag), der LKW
-          const rest = traffic.shove(car, -nx, -nz, overlap * 0.85);
-          const back = overlap * 0.15 + rest;
-          truck.pos.x += nx * back; truck.pos.y += nz * back;
-          const facing = Math.abs(f.x * nx + f.y * nz);
-          if (vn < 0) {
-            // kein Zurückprallen mehr: nur die Annäherung wird gedämpft
-            const k = rest > 0.02 ? 1 : 0.3;
-            truck.vel.x -= vn * k * nx; truck.vel.y -= vn * k * nz;
-          }
-          // Schieben kostet etwas Tempo, ein Auto am Anschlag bremst deutlich
-          truck.speed *= rest > 0.02 ? 1 - facing * 0.35 : 1 - facing * 1.2 * dt;
-          if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') truck.speed *= 0.5;
-          autoUnfall(car, impact);
-          break;
-        }
-      }
     }
   }
 
@@ -727,14 +687,7 @@ async function boot() {
       if (t) inp = { ...inp, ...t };
     }
     events.length = 0;
-    // Fahrphysik in Teilschritten von max. 1/60 s: gleiches Fahrverhalten und gleiche Kollisionen
-    // auf schnellen und langsamen Rechnern (faire Bestenliste)
-    const steps = Math.max(1, Math.ceil(dt * 60 - 0.05));
-    if (physik) physik.schritt(dt, inp, events);
-    else for (let i = 0; i < steps; i++) {
-      truck.update(dt / steps, inp, events);
-      carCollisions(dt / steps);
-    }
+    physik.schritt(dt, inp, events); // fester 60-Hz-Takt: gleiches Verhalten auf allen Rechnern
     for (const ev of events) if (ev.type === 'bump') {
       const dir = Math.sign(truck.speed || 1), f = truck.forward;
       particles.sparks(truck.pos.x + f.x * 1.9 * dir, 0.7, truck.pos.y + f.y * 1.9 * dir, ev.strength / 9);

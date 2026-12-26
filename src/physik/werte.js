@@ -1,4 +1,4 @@
-// Alle Stellschrauben des Physik-Versuchs. Maße in Metern der Spielwelt, Massen in Tonnen.
+// Alle Stellschrauben der Physik. Maße in Metern der Spielwelt, Massen in Tonnen.
 export const SCHWERKRAFT = 22;       // höher als echt: Die Welt ist verkleinert, sonst wirkt alles schwebend
 export const LKW = {
   masse: 3.5, schwerpunkt: 0.42,     // tiefer = kippt schwerer

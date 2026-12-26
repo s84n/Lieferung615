@@ -225,7 +225,7 @@ export class Hazards {
       const mesh = buildCone();
       mesh.position.set(s.x, 0, s.z);
       this.group.add(mesh);
-      this.cones.push({ mesh, home: s, vel: new THREE.Vector3(), spin: new THREE.Vector3(), state: 'idle', timer: 0 });
+      this.cones.push({ mesh }); // bewegt werden sie von src/physik/
     }
   }
 
@@ -289,48 +289,6 @@ export class Hazards {
         if (t >= 1) b.mesh.scale.setScalar(1);
       }
       b.mesh.traverse((o) => { if (o.userData.blink) o.material.emissiveIntensity = Math.sin(time * 8) > 0 ? 4 : 0.3; });
-    }
-
-    // Kegel-Physik
-    const circles = truck.circles();
-    const tspeed = truck.vel.length();
-    for (const c of this.physik ? [] : this.cones) {
-      const m = c.mesh;
-      if (c.state === 'idle') {
-        for (const k of circles) {
-          if (Math.hypot(k.x - m.position.x, k.z - m.position.z) < k.r + 0.3 && tspeed > 2) {
-            c.state = 'flying';
-            const dir = new THREE.Vector2(m.position.x - truck.pos.x, m.position.z - truck.pos.y).normalize();
-            c.vel.set(dir.x * tspeed * 0.7 + truck.vel.x * 0.4, 3 + tspeed * 0.3, dir.y * tspeed * 0.7 + truck.vel.y * 0.4);
-            c.spin.set(Math.random() * 10 - 5, Math.random() * 6, Math.random() * 10 - 5);
-            c.timer = 0;
-            this.hooks.onCone?.(m.position);
-            break;
-          }
-        }
-      } else if (c.state === 'flying') {
-        c.timer += dt;
-        c.vel.y -= 22 * dt;
-        m.position.addScaledVector(c.vel, dt);
-        m.rotation.x += c.spin.x * dt; m.rotation.y += c.spin.y * dt; m.rotation.z += c.spin.z * dt;
-        if (m.position.y <= 0) {
-          m.position.y = 0;
-          c.vel.y *= -0.3; c.vel.x *= 0.6; c.vel.z *= 0.6; c.spin.multiplyScalar(0.6);
-          if (Math.abs(c.vel.y) < 1) { c.state = 'down'; c.vel.set(0, 0, 0); m.rotation.x = Math.PI / 2 * Math.sign(m.rotation.x || 1); m.rotation.z = 0; }
-        }
-      } else if (c.state === 'down') {
-        c.timer += dt;
-        if (c.timer > 12) {
-          c.state = 'pop'; c.timer = 0;
-          m.position.set(c.home.x, 0, c.home.z);
-          m.rotation.set(0, 0, 0);
-        }
-      } else if (c.state === 'pop') {
-        c.timer += dt;
-        const t = Math.min(1, c.timer * 3);
-        m.scale.setScalar(t);
-        if (t >= 1) c.state = 'idle';
-      }
     }
 
     // Power-Ups animieren + einsammeln

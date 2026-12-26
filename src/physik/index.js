@@ -1,13 +1,15 @@
-// Versuch: Fahren, Unfälle, Leitkegel und Kartons mit echter Physik (Rapier). Nur aktiv mit ?physik=1.
-// Verkehr, Aufträge und Punkte bleiben unverändert. Diese Datei verbindet sie mit der Physikwelt.
+// Fahren, Unfälle, Leitkegel und Kartons mit echter Physik (Rapier).
+// Verbindet Stadt, Verkehr und Hindernisse mit der Physikwelt.
 import * as THREE from 'three';
 import { N } from '../config.js';
 import { clamp, damp } from '../util.js';
+import { GEAR_ACC } from '../entities/truck.js';
 import { Takt } from './takt.js';
 import { erzeugeFahrzeug } from './fahrzeug.js';
 import { AUTO, KARTON_MASSE, KEGEL_MASSE, LKW, SCHWERKRAFT, VERHALTEN as V } from './werte.js';
 
-const GANG_ZUG = [0, 7.5, 6.4, 5.4, 4.6, 3.8];
+// Eigene Datei (ca. 1,7 MB gepackt), lädt parallel zum übrigen Start und bleibt bei Updates im Browser-Cache
+const rapier = import('@dimforge/rapier3d-compat');
 const HOCH = new THREE.Vector3(0, 1, 0);
 const richtung = (q) => Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
 
@@ -30,12 +32,11 @@ function trifft(ax, az, ah, ahx, ahz, bx, bz, bh, bhx, bhz) {
 }
 
 export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfall }) {
-  const { default: R } = await import('@dimforge/rapier3d-compat');
+  const { default: R } = await rapier;
   await R.init();
   const welt = new R.World({ x: 0, y: -SCHWERKRAFT, z: 0 });
   const takt = new Takt();
   welt.timestep = takt.schrittweite;
-  hazards.physik = true;
 
   // ---------- Stadt ----------
   const wand = (x0, z0, x1, z1) => welt.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 4, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, 4, (z0 + z1) / 2).setFriction(0.2));
@@ -157,7 +158,7 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
     a.lage.position.set(car.pos.x, 0, car.pos.z); a.lage.quaternion.copy(autoQ);
     a.frei = { zeit: 0, ruhe: 0, zurueck: -1, h };
     car.frei = { q: a.lage.quaternion, y: 0 };
-    car.speed = 0; car.hop = car.hopV = 0;
+    car.speed = 0;
     takt.dazu(a.lage, k);
   }
   function holeZurueck(a) {
@@ -202,7 +203,6 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
       lassLos(a);
       autoKontakt = 0.35;
       unfall(car, wucht);
-      car.hop = car.hopV = 0;
     }
   }
   function zeigeAutos(dt) {
@@ -219,7 +219,7 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
       car.pos.x = a.lage.position.x; car.pos.z = a.lage.position.z; car.frei.y = a.lage.position.y;
       car.heading = richtung(a.lage.quaternion);
       if (fr.zurueck >= 1) {
-        car.off.x = car.off.z = 0; car.pushed = 0; car.wait = 0; car.stunned = 0; car.hop = car.hopV = 0;
+        car.wait = 0;
         car.heading = fr.h; car.frei = null; car.ghost = 0.5; a.frei = null; // fest wird es erst wieder, wenn nichts überlappt
       }
     }
@@ -243,7 +243,7 @@ export async function erzeugePhysik({ map, scene, truck, traffic, hazards, unfal
       if (T.speed < -0.3) bremse = LKW.bremse;
       else if (!schaltet && T.speed < vMax) {
         const moment = 1 - Math.max(0, (T.rpm - 1900) / 500) * 0.75;
-        zug = GANG_ZUG[T.gear] * boostMul * moment * gas * (1 - T.speed / vMax * 0.35);
+        zug = GEAR_ACC[T.gear] * boostMul * moment * gas * (1 - T.speed / vMax * 0.35);
       }
     } else if (gas < 0) {
       if (T.speed > 0.5) bremse = LKW.bremse * -gas;

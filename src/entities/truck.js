@@ -1,8 +1,7 @@
-// G&R-LKW: Modell + Arcade-Fahrphysik
+// G&R-LKW: Modell, Zustand und Getriebe (gefahren wird er von src/physik/)
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { logoPanelTexture, truckRearTexture, SKINS } from '../world/textures.js';
-import { clamp, damp } from '../util.js';
 import { mergeByMaterial } from '../world/builder.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -137,12 +136,10 @@ const silGeo = mergeGeometries([
 ]);
 let silhouetteOn = false;
 
-const FRONT = 1.15, REAR = -1.15, RADIUS = 0.92;
-
 // Getriebe: Höchstgeschwindigkeit und Zugkraft je Gang
 export const IDLE_RPM = 700, MAX_RPM = 2400;
 const GEAR_TOP = [0, 4, 7, 10.5, 14, 18.5];
-const GEAR_ACC = [0, 7.5, 6.4, 5.4, 4.6, 3.8];
+export const GEAR_ACC = [0, 7.5, 6.4, 5.4, 4.6, 3.8];
 const UPSHIFT_RPM = 2150, DOWNSHIFT_RPM = 1050, SHIFT_TIME = 0.28;
 
 export class Truck {
@@ -200,77 +197,7 @@ export class Truck {
 
   get forward() { return new THREE.Vector2(Math.sin(this.heading), Math.cos(this.heading)); }
 
-  update(dt, input, events) {
-    const fwd = this.forward;
-    const boostMul = (this.boost > 0 ? 1.35 : 1) * (this.chef > 0 ? 1.2 : 1);
-    const vMax = 15 * boostMul;
-    const control = this.stun > 0 ? 0.25 : 1;
-    // Tastatur: up/down/left/right; Touch liefert throttle (-1/0/1) und steer (stufenlos) direkt
-    let throttle = input ? input.throttle ?? (input.up ? 1 : 0) - (input.down ? 1 : 0) : 0;
-    let steerIn = input ? input.steer ?? (input.left ? 1 : 0) - (input.right ? 1 : 0) : 0;
-    const handbrake = input?.brake;
-    throttle *= control;
-
-    const shifting = this.updateGearbox(dt, throttle, boostMul);
-
-    // Längsdynamik
-    if (throttle > 0) {
-      if (this.speed < 0) this.speed += 30 * dt;
-      else if (!shifting) {
-        // Drehmoment fällt zur Abregeldrehzahl hin ab
-        const torque = 1 - Math.max(0, (this.rpm - 1900) / (MAX_RPM - 1900)) * 0.75;
-        this.speed += GEAR_ACC[this.gear] * boostMul * torque * (1 - this.speed / vMax * 0.35) * dt;
-      } else this.speed -= this.speed * 0.15 * dt; // Zugkraftunterbrechung
-    } else if (throttle < 0) {
-      if (this.speed > 0.5) this.speed -= 30 * dt;
-      else this.speed -= 9 * dt;
-    } else {
-      this.speed -= this.speed * 1.1 * dt + Math.sign(this.speed) * 1.5 * dt;
-      if (Math.abs(this.speed) < 0.2) this.speed = 0;
-    }
-    if (handbrake) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), 9 * dt);
-    this.speed = clamp(this.speed, -6, vMax);
-
-    // Lenkung
-    const maxSteer = 0.62 / (1 + Math.abs(this.speed) / 16);
-    this.steer = damp(this.steer, steerIn * maxSteer, 10, dt);
-    const wheelbase = 2.4;
-    const yaw = (this.speed * Math.tan(this.steer)) / wheelbase * (handbrake ? 1.35 : 1);
-    this.yawRate = yaw;
-    this.heading += yaw * dt;
-
-    // Querhaftung / Drift
-    const target = new THREE.Vector2(Math.sin(this.heading), Math.cos(this.heading)).multiplyScalar(this.speed);
-    const grip = handbrake ? 2.2 : 9;
-    this.vel.lerp(target, 1 - Math.exp(-grip * dt));
-    this.drift = this.vel.clone().sub(target).length();
-
-    this.pos.addScaledVector(this.vel, dt);
-    this.collideWorld(events);
-
-    // Handbremse / Rutschen (für Sound und Bremsspuren)
-    this.handbrake = !!handbrake;
-    const slip = this.drift || 0;
-    this.skid = (handbrake && Math.abs(this.speed) > 1.5) || slip > 2.4 || (throttle < 0 && this.speed > 9)
-      ? Math.min(1, 0.35 + Math.abs(this.speed) / 15 + slip * 0.12) : 0;
-
-    this.boost = Math.max(0, this.boost - dt);
-    this.chef = Math.max(0, this.chef - dt);
-    this.stun = Math.max(0, this.stun - dt);
-    this.lastImpact = Math.max(0, this.lastImpact - dt);
-
-    // Visuelles
-    const accel = throttle * (this.speed >= 0 ? 1 : -1);
-    this.roll = damp(this.roll, clamp(-yaw * this.speed * 0.012, -0.12, 0.12), 6, dt);
-    const shiftNod = shifting ? 0.045 : 0; // beim Schalten nickt der Aufbau nach vorne
-    this.pitch = damp(this.pitch, clamp((shifting ? 0 : -accel * 0.035) + shiftNod + (throttle < 0 && this.speed > 1 ? 0.05 : 0), -0.06, 0.07), shifting ? 9 : 5, dt);
-    this.braking = (throttle < 0 || !!handbrake) && this.speed > 0.5;
-    this.ud.tailMat.emissiveIntensity = throttle < 0 && this.speed > 0.5 ? 3.5 : 0.8;
-    this.wheelSpin += (this.vel.dot(fwd) / 0.38) * dt;
-    this.sync(dt);
-  }
-
-  // Getriebe und Drehzahl, liefert true während des Hochschaltens (auch vom Physik-Versuch genutzt)
+  // Getriebe und Drehzahl, liefert true während des Hochschaltens
   updateGearbox(dt, throttle, boostMul) {
     const s = Math.abs(this.speed);
     const rpmFor = (g) => IDLE_RPM + Math.min(this.speed < 0 ? 0.9 : 1.08, s / ((this.speed < 0 ? 6 : GEAR_TOP[g]) * boostMul)) * (MAX_RPM - IDLE_RPM);
@@ -310,59 +237,5 @@ export class Truck {
     const f = this.forward, r = { x: f.y, y: -f.x };
     const bx = this.pos.x - f.x * 1.3, bz = this.pos.y - f.y * 1.3;
     return [{ x: bx + r.x * 0.7, z: bz + r.y * 0.7 }, { x: bx - r.x * 0.7, z: bz - r.y * 0.7 }];
-  }
-
-  circles() {
-    const f = this.forward;
-    return [
-      { x: this.pos.x + f.x * FRONT, z: this.pos.y + f.y * FRONT, r: RADIUS },
-      { x: this.pos.x + f.x * REAR, z: this.pos.y + f.y * REAR, r: RADIUS },
-    ];
-  }
-
-  // Kreis-gegen-Tile-AABB Kollision
-  collideWorld(events) {
-    const map = this.map;
-    let hit = false;
-    let nAcc = new THREE.Vector2();
-    for (let iter = 0; iter < 3; iter++) {
-      for (const c of this.circles()) {
-        const t = map.worldToTile(c.x, c.z);
-        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-          const tx = t.x + dx, tz = t.z + dz;
-          if (!map.isSolid(tx, tz)) continue;
-          const tc = map.tileCenter(tx, tz);
-          const h = map.tileHalf(tx, tz);
-          const px = clamp(c.x, tc.x - h.x, tc.x + h.x);
-          const pz = clamp(c.z, tc.z - h.z, tc.z + h.z);
-          let nx = c.x - px, nz = c.z - pz;
-          let d = Math.hypot(nx, nz);
-          if (d >= c.r) continue;
-          if (d < 1e-4) { nx = c.x - tc.x; nz = c.z - tc.z; d = Math.hypot(nx, nz) || 1; nx /= d; nz /= d; d = 0; }
-          else { nx /= d; nz /= d; }
-          const push = c.r - d;
-          this.pos.x += nx * push; this.pos.y += nz * push;
-          c.x += nx * push; c.z += nz * push;
-          nAcc.x += nx; nAcc.y += nz;
-          hit = true;
-        }
-      }
-    }
-    if (hit) {
-      nAcc.normalize();
-      const vn = this.vel.dot(nAcc);
-      if (vn < 0) {
-        this.vel.addScaledVector(nAcc, -vn * 1.3);
-        const impact = -vn;
-        if (impact > 4 && this.lastImpact <= 0) {
-          events?.push({ type: 'bump', strength: impact });
-          this.lastImpact = 0.4;
-        }
-        // Geschwindigkeit entlang Fahrtrichtung reduzieren
-        const f = this.forward;
-        const facing = Math.abs(f.dot(nAcc));
-        this.speed *= 1 - facing * 0.75;
-      }
-    }
   }
 }
