@@ -8,7 +8,7 @@ import '@fontsource/exo-2/latin-800-italic.css';
 import '@fontsource/exo-2/latin-900-italic.css';
 import './styles.css';
 import * as THREE from 'three';
-import { ROUND_TIME, TILE, DEBUG, QUALITY, FPS_CAP, VERSION, MOBILE } from './config.js';
+import { ROUND_TIME, TILE, DEBUG, PHYSIK, QUALITY, FPS_CAP, VERSION, MOBILE } from './config.js';
 import { loadImage, damp, mulberry32 } from './util.js';
 import { createRenderer, IsoCamera, createLights } from './render/renderer.js';
 import { createPost } from './render/post.js';
@@ -294,6 +294,8 @@ async function boot() {
   parkTruck();
   orders.reset();
   hazards.reset(truck);
+  // Versuch mit echter Physik: wird nur mit ?physik=1 geladen
+  const physik = PHYSIK ? await (await import('./physik/index.js')).erzeugePhysik({ map, scene, truck, traffic, hazards, unfall: (car, impact) => autoUnfall(car, impact) }) : null;
 
   // ---------- Zustände ----------
   function toTitle() {
@@ -311,6 +313,7 @@ async function boot() {
     skids.clear();
     orders.reset();
     hazards.reset(truck);
+    physik?.neu();
     boss.reset();
     audio.setCallDuck(false);
     refreshHUD();
@@ -364,6 +367,7 @@ async function boot() {
     traffic.spawnCars(12, truck.pos);
     orders.reset(SEED);
     hazards.reset(truck, SEED);
+    physik?.neu();
     boss.reset(SEED);
     truck.chef = 0;
     G.urgentDone = 0; G.docks = 0; G.damaged = 0;
@@ -532,6 +536,30 @@ async function boot() {
   // LKW gegen Autos: Der LKW ist schwerer und drängt Autos weich aus der Spur (bzw. schiebt sie
   // auf ihrer Spur vor). Nur echtes Rammen (hohe Annäherungsgeschwindigkeit) kostet Punkte.
   const CRASH_IMPACT = 6;   // Annäherungstempo, ab dem ein Kontakt als Rempler zählt (vorher ~3,5 inkl. Tempo-Anteil)
+  // Folgen eines Kontakts mit einem Auto: Strafe, Geräusch, Funken
+  function autoUnfall(car, impact) {
+    if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') {
+      G.crashCd = 1.2;
+      G.crashes++;
+      particles.sparks((car.pos.x + truck.pos.x) / 2, 0.8, (car.pos.z + truck.pos.y) / 2, impact / 8);
+      G.score = Math.max(0, G.score - 25);
+      G.combo = 0;
+      truck.stun = 0.35;
+      car.hopV = 6; car.stunned = 1.5;
+      iso.shake = 1;
+      audio.crash();
+      cargoDamage(impact + 2);
+      post.grade.uniforms.flash.value = 0.35;
+      hud.float(new THREE.Vector3(car.pos.x, 2.5, car.pos.z), '−25 Rempler!', 'minus');
+    } else if (impact > 2.5 && G.bumpCd <= 0) {
+      // leichter Kontakt: nur ein dumpfer Stoß, keine Strafe
+      G.bumpCd = 0.5;
+      audio.bump(impact);
+      iso.shake = Math.max(iso.shake, 0.25);
+      car.stunned = Math.max(car.stunned, 0.6);
+    }
+  }
+
   function carCollisions(dt) {
     const circles = truck.circles();
     const f = truck.forward;
@@ -561,27 +589,8 @@ async function boot() {
           }
           // Schieben kostet etwas Tempo, ein Auto am Anschlag bremst deutlich
           truck.speed *= rest > 0.02 ? 1 - facing * 0.35 : 1 - facing * 1.2 * dt;
-          if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') {
-            G.crashCd = 1.2;
-            G.crashes++;
-            particles.sparks((car.pos.x + truck.pos.x) / 2, 0.8, (car.pos.z + truck.pos.y) / 2, impact / 8);
-            G.score = Math.max(0, G.score - 25);
-            G.combo = 0;
-            truck.speed *= 0.5;
-            truck.stun = 0.35;
-            car.hopV = 6; car.stunned = 1.5;
-            iso.shake = 1;
-            audio.crash();
-            cargoDamage(impact + 2);
-            post.grade.uniforms.flash.value = 0.35;
-            hud.float(new THREE.Vector3(car.pos.x, 2.5, car.pos.z), '−25 Rempler!', 'minus');
-          } else if (impact > 2.5 && G.bumpCd <= 0) {
-            // leichter Kontakt: nur ein dumpfer Stoß, keine Strafe
-            G.bumpCd = 0.5;
-            audio.bump(impact);
-            iso.shake = Math.max(iso.shake, 0.25);
-            car.stunned = Math.max(car.stunned, 0.6);
-          }
+          if (impact > CRASH_IMPACT && G.crashCd <= 0 && G.state === 'play') truck.speed *= 0.5;
+          autoUnfall(car, impact);
           break;
         }
       }
@@ -721,7 +730,8 @@ async function boot() {
     // Fahrphysik in Teilschritten von max. 1/60 s: gleiches Fahrverhalten und gleiche Kollisionen
     // auf schnellen und langsamen Rechnern (faire Bestenliste)
     const steps = Math.max(1, Math.ceil(dt * 60 - 0.05));
-    for (let i = 0; i < steps; i++) {
+    if (physik) physik.schritt(dt, inp, events);
+    else for (let i = 0; i < steps; i++) {
       truck.update(dt / steps, inp, events);
       carCollisions(dt / steps);
     }
@@ -913,7 +923,7 @@ async function boot() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
 
-  if (DEBUG) window.__game = { audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, lights, particles, nightLights, shadowCache, city, post, startRound, toTitle, renderer, PRODUCTS, hud, skids };
+  if (DEBUG) window.__game = { physik, audio, gfx, applyTier, boss, cockpit, toggleView, dyn, setPixelRatio, G, truck, orders, hazards, traffic, map, iso, lights, particles, nightLights, shadowCache, city, post, startRound, toTitle, renderer, PRODUCTS, hud, skids };
 }
 
 boot().catch((err) => {

@@ -117,6 +117,7 @@ export class Traffic {
     for (const car of this.cars) {
       _q.setFromAxisAngle(_up, car.heading ?? 0);
       _p.set(car.pos.x, car.hop, car.pos.z);
+      if (car.frei) { _q.copy(car.frei.q); _p.y = car.frei.y; } // vom Physik-Versuch bewegt
       _m.compose(_p, _q, _one);
       const set = car.ghost > 0 ? this.sets.ghost : this.sets.solid;
       const kind = set[car.type];
@@ -303,6 +304,7 @@ export class Traffic {
       if (b && b.blocker === car && car.id < b.id) car.blocker = null;
     }
     for (const car of cars) {
+      if (car.frei) continue;
       // Stau-Notlösung: wer zu lange hinter anderen Autos steht, fährt kurz als "Geist"
       // durch sie hindurch (löst auch Kreis-Blockaden aus 3+ Autos auf)
       // Gilt auch für den LKW: steht er im Weg, wird das Auto durchlässig statt die Straße zu verstopfen.

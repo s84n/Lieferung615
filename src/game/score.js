@@ -1,5 +1,8 @@
 // Lokale Bestenliste (localStorage, robust gegen Fehler)
-const KEY = 'lieferung615.highscores.v1';
+import { PHYSIK } from '../config.js';
+
+// Der Physik-Versuch fährt sich anders und bekommt deshalb eine eigene Liste
+const KEY = PHYSIK ? 'lieferung615.highscores.physik' : 'lieferung615.highscores.v1';
 
 export function loadScores() {
   try {

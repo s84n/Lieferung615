@@ -211,25 +211,7 @@ export class Truck {
     const handbrake = input?.brake;
     throttle *= control;
 
-    // Getriebe
-    const s = Math.abs(this.speed);
-    const rpmFor = (g) => IDLE_RPM + Math.min(this.speed < 0 ? 0.9 : 1.08, s / ((this.speed < 0 ? 6 : GEAR_TOP[g]) * boostMul)) * (MAX_RPM - IDLE_RPM);
-    this.shiftT = Math.max(0, this.shiftT - dt);
-    if (this.speed < -0.3) this.gear = 1;
-    else if (this.shiftT <= 0) {
-      if (this.gear < 5 && throttle > 0 && rpmFor(this.gear) > UPSHIFT_RPM) {
-        this.gear++; this.shiftT = SHIFT_TIME; this.shiftUp = true; this.shiftEvents.push('up');
-      } else if (this.gear > 1 && rpmFor(this.gear) < DOWNSHIFT_RPM) {
-        this.gear--; this.shiftT = 0.15; this.shiftUp = false; this.shiftEvents.push('down');
-      }
-    }
-    const shifting = this.shiftT > 0 && this.shiftUp;
-    let rpmTarget = rpmFor(this.gear);
-    if (this.gear === 1 && throttle > 0) rpmTarget = Math.max(rpmTarget, 1250); // Kupplung schleift beim Anfahren
-    if (s < 0.3 && throttle <= 0) rpmTarget = IDLE_RPM;
-    if (shifting) rpmTarget = Math.max(IDLE_RPM, rpmTarget - 150); // Gas weg, Drehzahl fällt auf den neuen Gang
-    this.rpm += (rpmTarget - this.rpm) * (1 - Math.exp(-dt * (shifting ? 9 : 12)));
-    this.load += ((throttle > 0 && !shifting ? 1 : 0) - this.load) * (1 - Math.exp(-dt * 10));
+    const shifting = this.updateGearbox(dt, throttle, boostMul);
 
     // Längsdynamik
     if (throttle > 0) {
@@ -286,6 +268,29 @@ export class Truck {
     this.ud.tailMat.emissiveIntensity = throttle < 0 && this.speed > 0.5 ? 3.5 : 0.8;
     this.wheelSpin += (this.vel.dot(fwd) / 0.38) * dt;
     this.sync(dt);
+  }
+
+  // Getriebe und Drehzahl, liefert true während des Hochschaltens (auch vom Physik-Versuch genutzt)
+  updateGearbox(dt, throttle, boostMul) {
+    const s = Math.abs(this.speed);
+    const rpmFor = (g) => IDLE_RPM + Math.min(this.speed < 0 ? 0.9 : 1.08, s / ((this.speed < 0 ? 6 : GEAR_TOP[g]) * boostMul)) * (MAX_RPM - IDLE_RPM);
+    this.shiftT = Math.max(0, this.shiftT - dt);
+    if (this.speed < -0.3) this.gear = 1;
+    else if (this.shiftT <= 0) {
+      if (this.gear < 5 && throttle > 0 && rpmFor(this.gear) > UPSHIFT_RPM) {
+        this.gear++; this.shiftT = SHIFT_TIME; this.shiftUp = true; this.shiftEvents.push('up');
+      } else if (this.gear > 1 && rpmFor(this.gear) < DOWNSHIFT_RPM) {
+        this.gear--; this.shiftT = 0.15; this.shiftUp = false; this.shiftEvents.push('down');
+      }
+    }
+    const shifting = this.shiftT > 0 && this.shiftUp;
+    let rpmTarget = rpmFor(this.gear);
+    if (this.gear === 1 && throttle > 0) rpmTarget = Math.max(rpmTarget, 1250); // Kupplung schleift beim Anfahren
+    if (s < 0.3 && throttle <= 0) rpmTarget = IDLE_RPM;
+    if (shifting) rpmTarget = Math.max(IDLE_RPM, rpmTarget - 150); // Gas weg, Drehzahl fällt auf den neuen Gang
+    this.rpm += (rpmTarget - this.rpm) * (1 - Math.exp(-dt * (shifting ? 9 : 12)));
+    this.load += ((throttle > 0 && !shifting ? 1 : 0) - this.load) * (1 - Math.exp(-dt * 10));
+    return shifting;
   }
 
   sync(dt) {

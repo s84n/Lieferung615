@@ -20,6 +20,8 @@ const params = new URLSearchParams(location.search);
 // Grafik: 'auto' (Standard, stuft bei zu wenig fps selbst herunter), 'high' (fest) oder 'low' (?q=low)
 export const QUALITY = ['low', 'high'].includes(params.get('q')) ? params.get('q') : 'auto';
 export const DEBUG = params.has('debug');
+// Versuch: Fahren und Unfälle mit echter Physik (?physik=1), siehe src/physik/
+export const PHYSIK = params.has('physik');
 // Smartphone/Tablet (Touch als Hauptzeiger): sparsamere Grafik, siehe applyTier in main.js
 export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 // Bildraten-Grenze (?fps=0 = unbegrenzt, z. B. zum Messen)

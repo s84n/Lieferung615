@@ -294,7 +294,7 @@ export class Hazards {
     // Kegel-Physik
     const circles = truck.circles();
     const tspeed = truck.vel.length();
-    for (const c of this.cones) {
+    for (const c of this.physik ? [] : this.cones) {
       const m = c.mesh;
       if (c.state === 'idle') {
         for (const k of circles) {
